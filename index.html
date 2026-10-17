@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全商検定 学習アプリ</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #66788a;
+    --line: #dde3ea;
+    --primary: #1a5fd6;
+    --primary-soft: #e8f0fe;
+    --ok: #18864b;
+    --ok-soft: #e6f6ed;
+    --ng: #c62b2b;
+    --ng-soft: #fdecec;
+    --warn: #b7791f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+    line-height: 1.7;
+  }
+  button { font: inherit; cursor: pointer; }
+  .hidden { display: none !important; }
+
+  header.bar {
+    background: var(--card); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 12px; padding: 10px 20px; position: sticky; top: 0; z-index: 5;
+  }
+  header.bar h1 { font-size: 17px; margin: 0; flex: 1; }
+  header.bar .who { font-size: 14px; color: var(--muted); }
+
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 120px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 24px; margin-bottom: 16px; }
+  h2 { font-size: 20px; margin: 0 0 16px; }
+  .muted { color: var(--muted); font-size: 14px; }
+
+  .btn {
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    padding: 8px 18px; border-radius: 8px;
+  }
+  .btn:hover { background: #f0f3f7; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.primary:hover { background: #154fb3; }
+  .btn.small { padding: 4px 12px; font-size: 14px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  /* ログイン */
+  .login { max-width: 380px; margin: 60px auto; }
+  .login label { display: block; font-size: 14px; margin: 12px 0 4px; }
+  .login input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
+  .login .btn { width: 100%; margin-top: 20px; padding: 10px; }
+  .error { color: var(--ng); font-size: 14px; margin-top: 10px; min-height: 1em; }
+
+  /* 選択カード */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .pick {
+    text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .pick:hover:not(:disabled) { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+  .pick:disabled { opacity: .5; cursor: default; }
+  .pick .t { font-weight: bold; font-size: 16px; }
+  .pick .s { font-size: 13px; color: var(--muted); }
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #eef1f5; color: var(--muted); }
+  .badge.on { background: var(--primary-soft); color: var(--primary); }
+
+  /* 案内 */
+  .notice { color: var(--ng); font-size: 14px; }
+  .intro ol { padding-left: 1.4em; }
+  .intro dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 12px; }
+  .intro dt { color: var(--muted); }
+  .center { text-align: center; }
+
+  /* 出題 */
+  .qhead { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .qhead .no { font-weight: bold; font-size: 18px; }
+  .qhead .timer { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .qhead .timer.low { color: var(--ng); font-weight: bold; }
+  .progress { height: 6px; background: #e3e8ee; border-radius: 3px; overflow: hidden; margin-bottom: 16px; }
+  .progress div { height: 100%; background: var(--primary); width: 0; transition: width .2s; }
+  .qtext { font-size: 16px; white-space: pre-wrap; }
+  .box { border: 1px solid #9aa5b1; padding: 10px 14px; margin: 12px 0; font-size: 15px; white-space: pre-wrap; background: #fafbfc; }
+  .items { margin: 12px 0; padding: 0; list-style: none; font-size: 15px; }
+  .items li { padding: 2px 0 2px 1.5em; text-indent: -1.5em; }
+  .fig { margin: 12px 0; text-align: center; }
+  .fig img { max-width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+  .choices { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+  .choice {
+    display: flex; gap: 12px; align-items: flex-start; text-align: left;
+    background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 12px 14px;
+  }
+  .choice:hover { border-color: #9dbbf0; }
+  .choice .k {
+    flex: none; width: 30px; height: 30px; border-radius: 50%; background: #eef1f5;
+    display: flex; align-items: center; justify-content: center; font-weight: bold;
+  }
+  .choice.sel { border-color: var(--primary); background: var(--primary-soft); }
+  .choice.sel .k { background: var(--primary); color: #fff; }
+
+  .navbar {
+    position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line);
+    display: flex; justify-content: center; gap: 12px; padding: 12px;
+  }
+  .navbar .btn { min-width: 90px; }
+
+  /* 問題一覧 */
+  .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+  .panel { background: var(--card); border-radius: 12px; padding: 20px; width: min(560px, 100%); max-height: 85vh; overflow: auto; }
+  .panel h3 { margin: 0 0 4px; font-size: 17px; }
+  .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; margin: 14px 0; }
+  .qgrid button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 0; font-size: 14px; }
+  .qgrid button.done { background: var(--primary-soft); border-color: #9dbbf0; color: var(--primary); }
+  .qgrid button.cur { outline: 2px solid var(--primary); }
+
+  /* 結果 */
+  .score { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .score .pt { font-size: 44px; font-weight: bold; }
+  .pass { color: var(--ok); font-weight: bold; font-size: 18px; }
+  .fail { color: var(--ng); font-weight: bold; font-size: 18px; }
+  .rlist { list-style: none; padding: 0; margin: 0; }
+  .ritem { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; overflow: hidden; background: var(--card); }
+  .ritem summary { list-style: none; display: flex; gap: 12px; align-items: center; padding: 10px 14px; cursor: pointer; }
+  .ritem summary::-webkit-details-marker { display: none; }
+  .mark { flex: none; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #fff; }
+  .mark.o { background: var(--ok); }
+  .mark.x { background: var(--ng); }
+  .ritem .sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .ritem .ans { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .ritem .body { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
+  .rc { padding: 6px 10px; border-radius: 6px; margin: 4px 0; font-size: 15px; }
+  .rc.correct { background: var(--ok-soft); }
+  .rc.wrong { background: var(--ng-soft); }
+  .exp { margin-top: 12px; padding: 12px 14px; background: #f6f8fb; border-left: 4px solid var(--primary); font-size: 15px; }
+  .filter { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+
+  /* 表 */
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f0f3f7; white-space: nowrap; }
+  .tablewrap { overflow-x: auto; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <h1>全商検定 学習アプリ</h1>
+  <span class="who" id="who"></span>
+  <button class="btn small hidden" id="btnMyRecords">学習記録</button>
+  <button class="btn small hidden" id="btnLogout">ログアウト</button>
+</header>
+
+<main id="app"></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
+<script src="data/exams.js"></script>
+<script>window.QUESTIONS = {};</script>
+<!-- 問題データ（非公開）。ファイルがない場合は、すべての級・部門が「問題準備中」になる -->
+<script src="data/questions.js"></script>
+<script>
+"use strict";
+const KANA = ["ア", "イ", "ウ", "エ"];
+const app = document.getElementById("app");
+
+// ---------- データベース（Supabase） ----------
+// 名簿と成績は Supabase に保存する。テーブルは直接読めないようにしてあり、
+// ID・パスワードを確認する関数（supabase_setup.sql）経由でのみ読み書きする。
+const SUPABASE_URL = "https://qmrhcuwpugsqzhwigagi.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFtcmhjdXdwdWdzcXpod2lnYWdpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk3ODkzNDYsImV4cCI6MjEwNTM2NTM0Nn0.S4hAwQ6ZPJdiljak_q6HTIgvraUXRx6u7m5iL0KaVnc";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+
+let user = null;       // ログイン中の学習者 { id, grade, kumi, no, name, pw } または先生 { admin, id, pw }
+let myRecords = [];    // ログイン中の学習者の成績（古い順）
+let session = null;    // 実施中の検定 { exam, level, questions, answers, cur, endAt, timerId }
+
+async function rpc(name, params) {
+  const { data, error } = await sb.rpc(name, params);
+  if (error) throw error;
+  return data;
+}
+async function refreshMyRecords() {
+  myRecords = await rpc("zensho_my_records", { p_id: user.id, p_pw: user.pw }) || [];
+}
+function recordsOf(records, examId, levelId) {
+  return records.filter(r => r.exam_id === examId && r.level_id === levelId);
+}
+function showError(msg, retry) {
+  app.innerHTML = `
+    <div class="card">
+      <h2>通信エラー</h2>
+      <p>${esc(msg)}</p>
+      <p class="muted">インターネットにつながっているか確認して、もう一度お試しください。</p>
+      ${retry ? '<button class="btn primary" id="retry">もう一度試す</button>' : ""}
+    </div>`;
+  if (retry) document.getElementById("retry").onclick = retry;
+}
+function loading(msg) { app.innerHTML = `<div class="card"><p class="muted">${esc(msg)}</p></div>`; }
+
+// ---------- 共通 ----------
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function fmtDate(iso) {
+  const d = new Date(iso);
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function studentLabel(s) { return `${s.grade}年${s.kumi}組${s.no}番 ${s.name}`; }
+function setHeader() {
+  const who = document.getElementById("who");
+  const isStudent = user && !user.admin;
+  who.textContent = user ? (user.admin ? "先生用" : studentLabel(user)) : "";
+  document.getElementById("btnLogout").classList.toggle("hidden", !user);
+  document.getElementById("btnMyRecords").classList.toggle("hidden", !isStudent);
+}
+function stopTimer() {
+  if (session && session.timerId) { clearInterval(session.timerId); session.timerId = null; }
+}
+window.addEventListener("beforeunload", e => {
+  if (session && !session.finished) { e.preventDefault(); e.returnValue = ""; }
+});
+document.getElementById("btnLogout").onclick = () => {
+  if (session && !session.finished && !confirm("解答中の内容は記録されません。ログアウトしますか？")) return;
+  stopTimer(); session = null; user = null; myRecords = []; overview = null; showLogin();
+};
+document.getElementById("btnMyRecords").onclick = () => {
+  if (session && !session.finished && !confirm("解答中の内容は記録されません。学習記録に移動しますか？")) return;
+  stopTimer(); session = null; showMyRecords();
+};
+
+// ---------- ログイン ----------
+function showLogin() {
+  setHeader();
+  app.innerHTML = `
+    <div class="card login">
+      <h2>ログイン</h2>
+      <form id="loginForm" autocomplete="off">
+        <label for="lid">ID</label>
+        <input id="lid" inputmode="numeric" required>
+        <label for="lpw">パスワード</label>
+        <input id="lpw" type="password" required>
+        <div class="error" id="lerr"></div>
+        <button class="btn primary" type="submit">ログイン</button>
+      </form>
+    </div>`;
+  document.getElementById("lid").focus();
+  document.getElementById("loginForm").onsubmit = async e => {
+    e.preventDefault();
+    const id = document.getElementById("lid").value.trim();
+    const pw = document.getElementById("lpw").value;
+    const err = document.getElementById("lerr");
+    const btn = e.target.querySelector("button");
+    err.textContent = ""; btn.disabled = true; btn.textContent = "確認中…";
+    try {
+      const s = await rpc("zensho_login", { p_id: id, p_pw: pw });
+      if (s) {
+        user = Object.assign(s, { pw });
+        await refreshMyRecords();
+        setHeader(); showExams(); return;
+      }
+      if (await rpc("zensho_admin_login", { p_id: id, p_pw: pw })) {
+        user = { admin: true, id, pw }; setHeader(); showAdmin(); return;
+      }
+      err.textContent = "IDまたはパスワードが違います。";
+    } catch (ex) {
+      err.textContent = "サーバーに接続できませんでした。（" + (ex.message || ex) + "）";
+    }
+    btn.disabled = false; btn.textContent = "ログイン";
+  };
+}
+
+// ---------- 検定の選択 ----------
+// 問題データ（data/questions.js）がそろっている級・部門だけを選べるようにする
+function readyLevels(exam) {
+  return exam.levels.filter(l => (QUESTIONS[l.questions] || []).length >= l.questionCount);
+}
+function showExams() {
+  app.innerHTML = `
+    <div class="card">
+      <h2>学習する検定を選んでください</h2>
+      <div class="grid" id="examGrid"></div>
+    </div>`;
+  const grid = document.getElementById("examGrid");
+  EXAMS.forEach(exam => {
+    const levels = readyLevels(exam), ready = levels.length > 0;
+    const b = document.createElement("button");
+    b.className = "pick";
+    b.disabled = !ready;
+    b.innerHTML = `<span class="t">${esc(exam.name)}</span>
+      <span class="s">${esc(exam.desc)}</span>
+      <span><span class="badge ${ready ? "on" : ""}">${ready ? levels.length + "区分" : "問題準備中"}</span></span>`;
+    if (ready) b.onclick = () => showLevels(exam);
+    grid.appendChild(b);
+  });
+}
+
+// ---------- 級・部門の選択 ----------
+function showLevels(exam) {
+  app.innerHTML = `
+    <div class="card">
+      <p class="muted" style="margin:0 0 4px">${esc(exam.name)}</p>
+      <h2>級・部門を選んでください</h2>
+      <div class="grid" id="levelGrid"></div>
+      <p style="margin:20px 0 0"><button class="btn" id="back">← 検定の選択に戻る</button></p>
+    </div>`;
+  const grid = document.getElementById("levelGrid");
+  readyLevels(exam).forEach(level => {
+    const recs = recordsOf(myRecords, exam.id, level.id);
+    const best = recs.length ? Math.max(...recs.map(h => h.score)) : null;
+    const b = document.createElement("button");
+    b.className = "pick";
+    b.innerHTML = `<span class="t">${esc(level.name)}</span>
+      <span class="s">問題数：${level.questionCount}問　制限時間：${level.timeLimit}分</span>
+      <span class="s">実施回数：${recs.length}回${best !== null ? "　最高点：" + best + "点" : ""}</span>`;
+    b.onclick = () => showIntro(exam, level);
+    grid.appendChild(b);
+  });
+  document.getElementById("back").onclick = showExams;
+}
+
+// ---------- 試験の案内 ----------
+function showIntro(exam, level) {
+  app.innerHTML = `
+    <div class="card intro">
+      <h2>${esc(level.name)}（${esc(exam.name)}）のご案内</h2>
+      <p class="notice">※開始する前に、下の注意事項を必ず読んでください。</p>
+      <dl>
+        <dt>試験時間</dt><dd>${level.timeLimit}分</dd>
+        <dt>問題数</dt><dd>${level.questionCount}問（4択）</dd>
+        <dt>合格の目安</dt><dd>${level.passScore}点以上</dd>
+      </dl>
+      <p style="margin:0">【注意事項】</p>
+      <ol>
+        <li>各問題について、ア〜エの4つの選択肢から1つを選んでください。</li>
+        <li>次の問題に進んだり前の問題に戻ったりするときは、画面下の「＞」「＜」ボタンを押してください。</li>
+        <li>「問題一覧」ボタンを押すと、解答状況の確認や、各問題への移動ができます。</li>
+        <li>すべての問題に解答したら、「採点」ボタンを押してください。</li>
+        <li>試験時間が終わると、その時点の解答で自動的に採点されます。</li>
+        <li>採点後に、自分の解答・正解・解説が表示され、実施回数と点数が記録されます。</li>
+      </ol>
+      <p>上の内容を確認したら、「開始」ボタンを押してください。</p>
+      <div class="center" style="display:flex;gap:12px;justify-content:center">
+        <button class="btn" id="back">戻る</button>
+        <button class="btn primary" id="start" style="min-width:140px">開始</button>
+      </div>
+    </div>`;
+  document.getElementById("back").onclick = () => showLevels(exam);
+  document.getElementById("start").onclick = () => startQuiz(exam, level);
+}
+
+// ---------- 出題 ----------
+function startQuiz(exam, level) {
+  const all = QUESTIONS[level.questions] || [];
+  const questions = all.slice(0, level.questionCount).map((q, i) => Object.assign({ no: i + 1 }, q));
+  session = {
+    exam, level, questions,
+    answers: new Array(questions.length).fill(null),
+    cur: 0,
+    startAt: Date.now(),
+    endAt: Date.now() + level.timeLimit * 60 * 1000,
+    finished: false
+  };
+  renderQuestion();
+  session.timerId = setInterval(tick, 1000);
+}
+
+function tick() {
+  const el = document.getElementById("timer");
+  const left = Math.max(0, session.endAt - Date.now());
+  if (el) {
+    const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+    el.textContent = `残り ${m}:${String(s).padStart(2, "0")}`;
+    el.classList.toggle("low", left < 5 * 60 * 1000);
+  }
+  if (left <= 0) {
+    stopTimer();
+    closeList();
+    alert("試験時間が終了しました。採点します。");
+    finishQuiz();
+  }
+}
+
+function renderQuestion() {
+  const { questions, answers, cur } = session;
+  const q = questions[cur];
+  const answered = answers.filter(a => a !== null).length;
+  app.innerHTML = `
+    <div class="card">
+      <div class="qhead">
+        <span class="no">問${q.no}</span>
+        <span class="muted">${cur + 1} / ${questions.length}　解答済み ${answered}問</span>
+        <span class="timer" id="timer"></span>
+      </div>
+      <div class="progress"><div style="width:${answered / questions.length * 100}%"></div></div>
+      ${questionBody(q)}
+      <div class="choices" id="choices"></div>
+    </div>
+    <div class="navbar">
+      <button class="btn" id="prev" ${cur === 0 ? "disabled" : ""}>＜ 前へ</button>
+      <button class="btn" id="list">問題一覧</button>
+      <button class="btn primary" id="grade">採点</button>
+      <button class="btn" id="next" ${cur === questions.length - 1 ? "disabled" : ""}>次へ ＞</button>
+    </div>`;
+  const box = document.getElementById("choices");
+  q.choices.forEach((c, i) => {
+    const b = document.createElement("button");
+    b.className = "choice" + (answers[cur] === i ? " sel" : "");
+    b.innerHTML = `<span class="k">${KANA[i]}</span><span>${esc(c)}</span>`;
+    b.onclick = () => {
+      answers[cur] = i;
+      if (cur < questions.length - 1) { session.cur++; }
+      renderQuestion();
+    };
+    box.appendChild(b);
+  });
+  document.getElementById("prev").onclick = () => { session.cur--; renderQuestion(); };
+  document.getElementById("next").onclick = () => { session.cur++; renderQuestion(); };
+  document.getElementById("list").onclick = openList;
+  document.getElementById("grade").onclick = confirmGrade;
+  tick();
+  window.scrollTo(0, 0);
+}
+
+function questionBody(q) {
+  let h = `<div class="qtext">${esc(q.q)}</div>`;
+  if (q.box) h += `<div class="box">${esc(q.box)}</div>`;
+  if (q.img) h += `<div class="fig"><img src="${esc(q.img)}" alt="問${q.no}の図"></div>`;
+  if (q.items) h += `<ul class="items">${q.items.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`;
+  return h;
+}
+
+function openList() {
+  const { questions, answers, cur } = session;
+  const ov = document.createElement("div");
+  ov.className = "overlay"; ov.id = "overlay";
+  const unanswered = answers.filter(a => a === null).length;
+  ov.innerHTML = `
+    <div class="panel">
+      <h3>問題一覧</h3>
+      <div class="muted">青色は解答済み、白は未解答です（未解答 ${unanswered}問）。番号を押すとその問題に移動します。</div>
+      <div class="qgrid">${questions.map((q, i) =>
+        `<button data-i="${i}" class="${answers[i] !== null ? "done" : ""} ${i === cur ? "cur" : ""}">${q.no}</button>`).join("")}</div>
+      <div style="text-align:right"><button class="btn" id="closeList">閉じる</button></div>
+    </div>`;
+  document.body.appendChild(ov);
+  ov.onclick = e => {
+    if (e.target === ov || e.target.id === "closeList") { closeList(); return; }
+    const i = e.target.dataset && e.target.dataset.i;
+    if (i !== undefined) { session.cur = Number(i); closeList(); renderQuestion(); }
+  };
+}
+function closeList() { const ov = document.getElementById("overlay"); if (ov) ov.remove(); }
+
+function confirmGrade() {
+  const un = session.answers.filter(a => a === null).length;
+  const msg = un > 0
+    ? `未解答の問題が ${un}問 あります。未解答は不正解になります。\n採点してもよいですか？`
+    : "すべての問題に解答しました。採点してもよいですか？";
+  if (confirm(msg)) { stopTimer(); finishQuiz(); }
+}
+
+// ---------- 採点・結果 ----------
+function finishQuiz() {
+  if (session.finished) return;
+  session.finished = true;
+  const { exam, level, questions, answers } = session;
+  const correct = questions.filter((q, i) => answers[i] === q.answer).length;
+  const score = Math.round(correct / questions.length * 100);
+  const result = {
+    score, correct, total: questions.length,
+    minutes: Math.max(1, Math.round((Date.now() - session.startAt) / 60000)),
+    answers: answers.slice()
+  };
+  saveResult(exam, level, questions, answers, result);
+}
+
+// 採点結果を Supabase に記録してから結果画面を表示する（失敗したら再送できる）
+async function saveResult(exam, level, questions, answers, result) {
+  loading("採点結果を記録しています…");
+  try {
+    const count = await rpc("zensho_save_result", {
+      p_id: user.id, p_pw: user.pw,
+      p_exam_id: exam.id, p_level_id: level.id, p_exam_name: exam.name, p_level_name: level.name,
+      p_score: result.score, p_correct: result.correct, p_total: result.total,
+      p_minutes: result.minutes, p_answers: result.answers
+    });
+    try { await refreshMyRecords(); } catch (e) { /* 一覧の再取得に失敗しても結果表示は続ける */ }
+    showResult(exam, level, questions, answers, result, count);
+  } catch (ex) {
+    showError("採点結果を記録できませんでした。（" + (ex.message || ex) + "）",
+      () => saveResult(exam, level, questions, answers, result));
+  }
+}
+
+function showResult(exam, level, questions, answers, result, count) {
+  const passed = result.score >= level.passScore;
+  app.innerHTML = `
+    <div class="card">
+      <p class="muted" style="margin:0">${esc(exam.name)}　${esc(level.name)}（${count}回目）</p>
+      <div class="score">
+        <span class="pt">${result.score}点</span>
+        <span>${result.correct} / ${result.total}問 正解</span>
+        <span class="${passed ? "pass" : "fail"}">${passed ? "合格ライン到達！" : "合格ライン（" + level.passScore + "点）まであと" + (level.passScore - result.score) + "点"}</span>
+      </div>
+      <p class="muted" style="margin:8px 0 0">この結果は学習記録に保存されました。各問題を押すと、問題・自分の解答・解説が表示されます。</p>
+    </div>
+    <div class="filter">
+      <button class="btn small" data-f="all">すべて</button>
+      <button class="btn small" data-f="ng">間違えた問題だけ</button>
+      <button class="btn small" id="openAll">解説をすべて開く</button>
+    </div>
+    <ul class="rlist" id="rlist"></ul>
+    <div class="navbar">
+      <button class="btn" id="retry">もう一度解く</button>
+      <button class="btn primary" id="end">学習を終了する</button>
+    </div>`;
+  const list = document.getElementById("rlist");
+  questions.forEach((q, i) => {
+    const a = answers[i];
+    const ok = a === q.answer;
+    const li = document.createElement("li");
+    li.dataset.ok = ok ? "1" : "0";
+    li.innerHTML = `
+      <details class="ritem">
+        <summary>
+          <span class="mark ${ok ? "o" : "x"}">${ok ? "○" : "×"}</span>
+          <span class="sum"><b>問${q.no}</b>　${esc(q.q)}</span>
+          <span class="ans">あなた：${a === null ? "未解答" : KANA[a]}　正解：${KANA[q.answer]}</span>
+        </summary>
+        <div class="body">
+          ${questionBody(q)}
+          ${q.choices.map((c, k) => {
+            const cls = k === q.answer ? "correct" : (k === a ? "wrong" : "");
+            const tag = k === q.answer ? "　← 正解" : (k === a ? "　← あなたの解答" : "");
+            return `<div class="rc ${cls}"><b>${KANA[k]}</b>　${esc(c)}<b>${tag}</b></div>`;
+          }).join("")}
+          ${a === null ? '<div class="rc wrong">この問題は未解答でした。</div>' : ""}
+          <div class="exp"><b>解説</b><br>${esc(q.exp)}</div>
+        </div>
+      </details>`;
+    list.appendChild(li);
+  });
+  document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => {
+    const ngOnly = b.dataset.f === "ng";
+    list.querySelectorAll("li").forEach(li => li.classList.toggle("hidden", ngOnly && li.dataset.ok === "1"));
+  });
+  document.getElementById("openAll").onclick = () => list.querySelectorAll("details").forEach(d => d.open = true);
+  document.getElementById("retry").onclick = () => { session = null; showIntro(exam, level); };
+  document.getElementById("end").onclick = () => { session = null; showExams(); };
+  window.scrollTo(0, 0);
+}
+
+// ---------- 自分の学習記録 ----------
+async function showMyRecords() {
+  loading("学習記録を読み込んでいます…");
+  try { await refreshMyRecords(); } catch (ex) {
+    showError("学習記録を読み込めませんでした。（" + (ex.message || ex) + "）", showMyRecords); return;
+  }
+  const seen = {};
+  const rows = myRecords.map(h => {
+    const k = h.exam_id + "/" + h.level_id;
+    seen[k] = (seen[k] || 0) + 1;
+    return { exam: h.exam_name, level: h.level_name, n: seen[k], h };
+  });
+  rows.reverse();
+  app.innerHTML = `
+    <div class="card">
+      <h2>学習記録</h2>
+      ${rows.length === 0 ? '<p class="muted">まだ記録がありません。</p>' : `
+      <div class="tablewrap"><table>
+        <tr><th>実施日時</th><th>検定</th><th>級・部門</th><th>回数</th><th>点数</th><th>正解数</th></tr>
+        ${rows.map(r => `<tr><td>${fmtDate(r.h.date)}</td><td>${esc(r.exam)}</td><td>${esc(r.level)}</td>
+          <td class="num">${r.n}回目</td><td class="num">${r.h.score}点</td><td class="num">${r.h.correct}/${r.h.total}</td></tr>`).join("")}
+      </table></div>`}
+      <p style="margin:20px 0 0"><button class="btn" id="back">← 検定の選択に戻る</button></p>
+    </div>`;
+  document.getElementById("back").onclick = showExams;
+}
+
+// ---------- 先生用：成績一覧 ----------
+let overview = null;   // 先生用：{ students, records }
+function allLevels() {
+  const out = [];
+  EXAMS.forEach(exam => exam.levels.forEach(level => out.push({ exam, level })));
+  return out;
+}
+async function showAdmin(kumi, reload) {
+  kumi = kumi || "all";
+  if (!overview || reload) {
+    loading("成績を読み込んでいます…");
+    try { overview = await rpc("zensho_admin_overview", { p_id: user.id, p_pw: user.pw }); } catch (ex) {
+      showError("成績を読み込めませんでした。（" + (ex.message || ex) + "）", () => showAdmin(kumi, true)); return;
+    }
+  }
+  const STUDENTS = overview.students;
+  const levels = allLevels();
+  const kumis = [...new Set(STUDENTS.map(s => s.grade + "-" + s.kumi))];
+  const students = STUDENTS.filter(s => kumi === "all" || s.grade + "-" + s.kumi === kumi);
+  app.innerHTML = `
+    <div class="card">
+      <h2>成績一覧（先生用）</h2>
+      <p class="muted" style="margin-top:0">各セルは「実施回数／最新の点数／最高点」です。</p>
+      <div class="filter">
+        <button class="btn small" data-k="all">全クラス</button>
+        ${kumis.map(k => { const [g, c] = k.split("-"); return `<button class="btn small" data-k="${k}">${g}年${c}組</button>`; }).join("")}
+        <button class="btn small" id="reload">最新の情報に更新</button>
+        <button class="btn small primary" id="csv">CSVでダウンロード</button>
+      </div>
+      <div class="tablewrap"><table>
+        <tr><th>ID</th><th>学年</th><th>組</th><th>番号</th><th>氏名</th>
+          ${levels.map(l => `<th>${esc(l.exam.name)}<br>${esc(l.level.name)}</th>`).join("")}</tr>
+        ${students.map(s => `<tr><td>${esc(s.id)}</td><td class="num">${s.grade}</td><td class="num">${s.kumi}</td><td class="num">${s.no}</td><td>${esc(s.name)}</td>
+          ${levels.map(l => {
+            const hs = recordsOf(studentRecords(s.id), l.exam.id, l.level.id);
+            if (!hs.length) return `<td class="muted">―</td>`;
+            const last = hs[hs.length - 1].score;
+            const best = Math.max(...hs.map(h => h.score));
+            return `<td>${hs.length}回／${last}点／${best}点</td>`;
+          }).join("")}</tr>`).join("")}
+      </table></div>
+    </div>`;
+  document.querySelectorAll("[data-k]").forEach(b => {
+    if (b.dataset.k === kumi) b.classList.add("primary");
+    b.onclick = () => showAdmin(b.dataset.k);
+  });
+  document.getElementById("reload").onclick = () => showAdmin(kumi, true);
+  document.getElementById("csv").onclick = downloadCsv;
+}
+function studentRecords(id) { return overview.records.filter(r => r.student_id === id); }
+function downloadCsv() {
+  const lines = [["ID", "学年", "組", "番号", "氏名", "検定", "級・部門", "回数", "実施日時", "点数", "正解数", "問題数", "所要時間(分)"]];
+  overview.students.forEach(s => allLevels().forEach(l => {
+    recordsOf(studentRecords(s.id), l.exam.id, l.level.id).forEach((h, i) =>
+      lines.push([s.id, s.grade, s.kumi, s.no, s.name, l.exam.name, l.level.name, i + 1, fmtDate(h.date), h.score, h.correct, h.total, h.minutes]));
+  }));
+  const csv = "﻿" + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "学習記録.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+showLogin();
+</script>
+</body>
+</html>

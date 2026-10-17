@@ -1,0 +1,9 @@
+# 非公開ファイル（GitHub に上げない）
+# パスワードを含む名簿
+data/students.js
+名簿.csv
+supabase_setup.sql
+# 市販問題集から作った問題データ・図・PDF（著作権のため）
+data/questions.js
+images/
+問題PDF/
