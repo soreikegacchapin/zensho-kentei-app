@@ -240,7 +240,7 @@ function fmtDate(iso) {
 function studentLabel(s) { return `${s.grade}年${s.kumi}組${s.no}番 ${s.name}`; }
 function setHeader() {
   const who = document.getElementById("who");
-  const isStudent = user && !user.admin;
+  const isStudent = user && !user.admin && !user.must_change_password;
   who.textContent = user ? (user.admin ? "管理者" : studentLabel(user)) : "";
   document.getElementById("btnLogout").classList.toggle("hidden", !user);
   document.getElementById("btnMyRecords").classList.toggle("hidden", !isStudent);
@@ -287,6 +287,8 @@ function showLogin() {
       const s = await rpc("zensho_login", { p_id: id, p_pw: pw });
       if (s) {
         user = Object.assign(s, { pw });
+        // CSVで仮パスワード登録された学習者は、最初にパスワードを変更してもらう
+        if (user.must_change_password) { setHeader(); showChangePassword(); return; }
         await Promise.all([refreshMyRecords(), refreshSets()]);
         setHeader(); showExams(); return;
       }
@@ -667,10 +669,15 @@ function showAdminMenu() {
           <span class="t">問題を読み込む</span>
           <span class="s">CSV（Excel）やJSONの問題ファイルを読み込んで、学習者が解けるようにします。</span>
         </button>
+        <button class="pick big" id="mStudents">
+          <span class="t">学習者を登録する</span>
+          <span class="s">CSV（Excel）の名簿を読み込んで、学習者を仮パスワードで登録します。最初のログインでパスワードを変更してもらいます。</span>
+        </button>
       </div>
     </div>`;
   document.getElementById("mProgress").onclick = () => showAdmin("all", true);
   document.getElementById("mImport").onclick = () => showImport(true);
+  document.getElementById("mStudents").onclick = () => showStudentImport();
 }
 function backToMenuButton() {
   return `<p style="margin:20px 0 0"><button class="btn" id="toMenu">← 管理者メニューに戻る</button></p>`;
@@ -958,6 +965,159 @@ function downloadTemplate() {
   a.download = "問題ひな形.csv";
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// ---------- 管理者：学習者を登録する ----------
+let studentImport = null;   // 読み込んだ名簿 { students, errors, fileName }
+
+function showStudentImport() {
+  studentImport = null;
+  app.innerHTML = `
+    <div class="card">
+      <h2>学習者を登録する</h2>
+      <p class="muted" style="margin-top:0">CSV（Excelで作成できます）の名簿を選んでください。1行目は列名にして、
+        「ID・仮パスワード・学年・組・番号・氏名」の列を入れてください。</p>
+      <ul class="muted" style="margin:0 0 8px;padding-left:1.4em;font-size:14px">
+        <li>登録した学習者は、最初のログインで仮パスワードを自分のパスワードに変更します。</li>
+        <li>すでに登録されているIDは、学年・組・番号・氏名が新しい内容になり、パスワードは仮パスワードに戻ります。</li>
+        <li>仮パスワードは4文字以上にしてください。</li>
+      </ul>
+      <div class="form">
+        <label>名簿ファイル<input id="sFile" type="file" accept=".csv,text/csv"></label>
+      </div>
+      <p style="margin:4px 0 0"><button class="btn small" id="sTemplate">CSVのひな形をダウンロード</button></p>
+      <div id="sPreview"></div>
+      <div style="margin-top:16px"><button class="btn primary" id="sSave" disabled>この内容で登録する</button></div>
+      ${backToMenuButton()}
+    </div>`;
+  bindBackToMenu();
+  document.getElementById("sTemplate").onclick = downloadStudentTemplate;
+  document.getElementById("sFile").onchange = e => { if (e.target.files[0]) readStudentFile(e.target.files[0]); };
+  document.getElementById("sSave").onclick = saveStudents;
+}
+
+function studentsFromCsv(text) {
+  const rows = parseCsv(text);
+  const errors = [], students = [];
+  if (!rows.length) return { students, errors: ["ファイルが空です。"] };
+  const head = rows[0].map(h => h.trim());
+  const find = names => head.findIndex(h => names.includes(h));
+  const col = {
+    id: find(["ID", "ＩＤ", "id"]),
+    password: find(["仮パスワード", "パスワード"]),
+    grade: find(["学年"]), kumi: find(["組"]), no: find(["番号"]), name: find(["氏名", "名前"])
+  };
+  const label = { id: "ID", password: "仮パスワード", grade: "学年", kumi: "組", no: "番号", name: "氏名" };
+  Object.keys(col).forEach(k => { if (col[k] < 0) errors.push(`1行目に「${label[k]}」の列がありません。ひな形の列名と同じにしてください。`); });
+  if (errors.length) return { students, errors };
+  const toInt = v => { const s = String(v).trim().replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); return /^\d+$/.test(s) ? Number(s) : null; };
+  const seen = new Set();
+  rows.slice(1).forEach((r, i) => {
+    const line = i + 2;
+    const get = k => (r[col[k]] || "").trim();
+    const s = { id: get("id"), password: get("password"), grade: toInt(get("grade")), kumi: toInt(get("kumi")), no: toInt(get("no")), name: get("name") };
+    let msg = null;
+    if (!s.id) msg = "IDがありません。";
+    else if (s.id === "admin") msg = "「admin」は先生用のIDなので使えません。";
+    else if (seen.has(s.id)) msg = `ID「${s.id}」がほかの行と重なっています。`;
+    else if (s.password.length < 4) msg = "仮パスワードは4文字以上にしてください。";
+    else if (s.grade === null || s.kumi === null || s.no === null) msg = "学年・組・番号は数字で入れてください。";
+    else if (!s.name) msg = "氏名がありません。";
+    seen.add(s.id);
+    if (msg) errors.push(`${line}行目：${msg}`); else students.push(s);
+  });
+  return { students, errors };
+}
+
+async function readStudentFile(file) {
+  studentImport = Object.assign({ fileName: file.name }, studentsFromCsv(await readText(file)));
+  const { students, errors, fileName } = studentImport;
+  const ok = students.length > 0 && errors.length === 0;
+  // 仮パスワードは画面に出さない
+  document.getElementById("sPreview").innerHTML = `
+    <div class="pv ${ok ? "ok" : "ng"}">
+      <b>${esc(fileName)}</b>：${students.length}人を読み込みました。
+      ${errors.length ? `<div class="pverr">直してほしいところが ${errors.length}件 あります（このままでは登録できません）。
+        <ul>${errors.slice(0, 20).map(e => `<li>${esc(e)}</li>`).join("")}</ul>${errors.length > 20 ? "ほか" + (errors.length - 20) + "件" : ""}</div>` : ""}
+    </div>
+    ${students.length ? `<div class="tablewrap" style="margin-top:10px"><table>
+      <tr><th>ID</th><th>学年</th><th>組</th><th>番号</th><th>氏名</th><th>仮パスワード</th></tr>
+      ${students.slice(0, 50).map(s => `<tr><td>${esc(s.id)}</td><td class="num">${s.grade}</td><td class="num">${s.kumi}</td><td class="num">${s.no}</td><td>${esc(s.name)}</td><td class="muted">${"●".repeat(Math.min(s.password.length, 8))}</td></tr>`).join("")}
+    </table></div>${students.length > 50 ? `<p class="muted">ほか ${students.length - 50}人</p>` : ""}` : ""}`;
+  document.getElementById("sSave").disabled = !ok;
+}
+
+async function saveStudents() {
+  const n = studentImport.students.length;
+  if (!confirm(`${n}人を登録します。\nすでに登録されているIDは、仮パスワードに戻ります。\n登録した学習者は、最初のログインでパスワードを変更します。\n\nこの内容で登録しますか？`)) return;
+  const btn = document.getElementById("sSave");
+  btn.disabled = true; btn.textContent = "登録しています…";
+  try {
+    const r = await rpc("zensho_admin_import_students", { p_id: user.id, p_pw: user.pw, p_students: studentImport.students });
+    overview = null;
+    alert(`登録しました。（新しく登録：${r.inserted}人、更新：${r.updated}人）`);
+    showStudentImport();
+  } catch (ex) {
+    alert("登録できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で登録する";
+  }
+}
+
+function downloadStudentTemplate() {
+  const rows = [["ID", "仮パスワード", "学年", "組", "番号", "氏名"],
+    ["2101", "abcd1234", "2", "1", "1", "全商 太郎"],
+    ["2102", "efgh5678", "2", "1", "2", "全商 花子"]];
+  const csv = "﻿" + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "学習者ひな形.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- 学習者：パスワードの変更（初回ログイン時） ----------
+function showChangePassword() {
+  app.innerHTML = `
+    <div class="card login">
+      <h2>パスワードの変更</h2>
+      <p style="margin-top:0">はじめてのログインです。仮のパスワードを、自分だけのパスワードに変更してください。</p>
+      <ul class="muted" style="margin:0;padding-left:1.4em;font-size:14px">
+        <li>6文字以上にしてください。</li>
+        <li>仮のパスワードとは別のものにしてください。</li>
+        <li>次回からは、新しいパスワードでログインします。</li>
+      </ul>
+      <form id="pwForm" autocomplete="off">
+        <label for="pw1">新しいパスワード</label>
+        <input id="pw1" type="password" required minlength="6" autocomplete="new-password">
+        <label for="pw2">新しいパスワード（確認のため、もう一度）</label>
+        <input id="pw2" type="password" required minlength="6" autocomplete="new-password">
+        <div class="error" id="pwErr"></div>
+        <button class="btn primary" type="submit">変更する</button>
+      </form>
+    </div>`;
+  document.getElementById("pw1").focus();
+  document.getElementById("pwForm").onsubmit = async e => {
+    e.preventDefault();
+    const p1 = document.getElementById("pw1").value, p2 = document.getElementById("pw2").value;
+    const err = document.getElementById("pwErr");
+    err.textContent = "";
+    if (p1.length < 6) { err.textContent = "パスワードは6文字以上にしてください。"; return; }
+    if (p1 !== p2) { err.textContent = "2つの欄のパスワードが一致しません。"; return; }
+    if (p1 === user.pw) { err.textContent = "仮のパスワードとは別のパスワードにしてください。"; return; }
+    const btn = e.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "変更しています…";
+    try {
+      await rpc("zensho_change_password", { p_id: user.id, p_pw: user.pw, p_new_pw: p1 });
+      user.pw = p1;
+      user.must_change_password = false;
+      await Promise.all([refreshMyRecords(), refreshSets()]);
+      alert("パスワードを変更しました。次回からは新しいパスワードでログインしてください。");
+      setHeader(); showExams();
+    } catch (ex) {
+      err.textContent = "変更できませんでした。（" + (ex.message || ex) + "）";
+      btn.disabled = false; btn.textContent = "変更する";
+    }
+  };
 }
 
 showLogin();

@@ -8,6 +8,7 @@
 - 管理者 ID でログインすると管理者メニューが表示されます
   - 生徒の進捗状況：クラスごとの成績一覧の表示、CSV ダウンロード
   - 問題を読み込む：CSV（Excel で作成可）や JSON の問題ファイルを読み込み、Supabase に保存
+  - 学習者を登録する：CSV の名簿を読み込み、仮パスワードで登録（最初のログインでパスワードを変更）
 
 ## 問題データについて
 
@@ -16,4 +17,4 @@
 
 ## Supabase の設定
 
-`supabase_setup.sql`（名簿・成績。パスワードを含むため非公開）と `supabase_questions.sql`（問題）を SQL Editor で実行します。
+`supabase_setup.sql`（名簿・成績。パスワードを含むため非公開）、`supabase_questions.sql`（問題）、`supabase_students.sql`（学習者の登録・パスワード変更）を SQL Editor で実行します。
