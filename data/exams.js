@@ -37,7 +37,7 @@ window.EXAMS = [
     { id: "joho_shori", name: "情報処理" },
     { id: "joho_prog", name: "プログラミング" },
     { id: "joho_soft", name: "ソフトウェア活用" },
-    { id: "joho_net",  name: "ネットワーク管理" }
+    { id: "joho_net",  name: "ネットワーク" }
   ] },
   { id: "shokei", name: "商業経済検定", levels: [
     { id: "shokei_kiso",   name: "ビジネス基礎" },
