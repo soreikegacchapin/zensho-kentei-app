@@ -7,3 +7,4 @@ supabase_setup.sql
 data/questions.js
 images/
 問題PDF/
+問題データ/

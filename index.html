@@ -139,6 +139,22 @@
   .exp { margin-top: 12px; padding: 12px 14px; background: #f6f8fb; border-left: 4px solid var(--primary); font-size: 15px; }
   .filter { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 
+  /* 管理者メニュー・問題の読み込み */
+  .menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .pick.big { padding: 24px; gap: 8px; }
+  .pick.big .t { font-size: 19px; color: var(--primary); }
+  .pick.big .s { font-size: 14px; }
+  .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px 16px; margin: 12px 0; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+  .form input, .form select { font: inherit; color: var(--text); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .pv { margin-top: 16px; padding: 12px 14px; border-radius: 8px; font-size: 15px; }
+  .pv.ok { background: var(--ok-soft); }
+  .pv.ng { background: var(--ng-soft); }
+  .pverr { margin-top: 6px; color: var(--ng); }
+  .pverr ul { margin: 4px 0; padding-left: 1.4em; }
+  .pvq { margin-top: 10px; }
+  .pvone { padding: 10px 0; border-bottom: 1px dashed var(--line); }
+
   /* 表 */
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -160,9 +176,6 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
 <script src="data/exams.js"></script>
-<script>window.QUESTIONS = {};</script>
-<!-- 問題データ（非公開）。ファイルがない場合は、すべての級・部門が「問題準備中」になる -->
-<script src="data/questions.js"></script>
 <script>
 "use strict";
 const KANA = ["ア", "イ", "ウ", "エ"];
@@ -177,6 +190,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { pers
 
 let user = null;       // ログイン中の学習者 { id, grade, kumi, no, name, pw } または先生 { admin, id, pw }
 let myRecords = [];    // ログイン中の学習者の成績（古い順）
+let qsets = [];        // 読み込み済みの問題セット（問題本文は含まない）
 let session = null;    // 実施中の検定 { exam, level, questions, answers, cur, endAt, timerId }
 
 async function rpc(name, params) {
@@ -187,8 +201,20 @@ async function rpc(name, params) {
 async function refreshMyRecords() {
   myRecords = await rpc("zensho_my_records", { p_id: user.id, p_pw: user.pw }) || [];
 }
-function recordsOf(records, examId, levelId) {
-  return records.filter(r => r.exam_id === examId && r.level_id === levelId);
+async function refreshSets() {
+  qsets = await rpc("zensho_list_sets", { p_id: user.id, p_pw: user.pw }) || [];
+}
+// 問題セット → 級・部門（成績は level_id「q＋セット番号」で記録する）
+function setToLevel(s) {
+  return {
+    id: "q" + s.id, setId: s.id, name: s.level_name,
+    questionCount: Math.min(s.question_count, s.total), total: s.total,
+    timeLimit: s.time_limit, passScore: s.pass_score
+  };
+}
+// 検定と級・部門名が同じ成績をまとめる（問題を読み込み直しても、前の成績を同じ級・部門として数える）
+function recordsOf(records, examId, levelName) {
+  return records.filter(r => r.exam_id === examId && r.level_name === levelName);
 }
 function showError(msg, retry) {
   app.innerHTML = `
@@ -215,7 +241,7 @@ function studentLabel(s) { return `${s.grade}年${s.kumi}組${s.no}番 ${s.name}
 function setHeader() {
   const who = document.getElementById("who");
   const isStudent = user && !user.admin;
-  who.textContent = user ? (user.admin ? "先生用" : studentLabel(user)) : "";
+  who.textContent = user ? (user.admin ? "管理者" : studentLabel(user)) : "";
   document.getElementById("btnLogout").classList.toggle("hidden", !user);
   document.getElementById("btnMyRecords").classList.toggle("hidden", !isStudent);
 }
@@ -227,7 +253,7 @@ window.addEventListener("beforeunload", e => {
 });
 document.getElementById("btnLogout").onclick = () => {
   if (session && !session.finished && !confirm("解答中の内容は記録されません。ログアウトしますか？")) return;
-  stopTimer(); session = null; user = null; myRecords = []; overview = null; showLogin();
+  stopTimer(); session = null; user = null; myRecords = []; qsets = []; overview = null; showLogin();
 };
 document.getElementById("btnMyRecords").onclick = () => {
   if (session && !session.finished && !confirm("解答中の内容は記録されません。学習記録に移動しますか？")) return;
@@ -261,11 +287,11 @@ function showLogin() {
       const s = await rpc("zensho_login", { p_id: id, p_pw: pw });
       if (s) {
         user = Object.assign(s, { pw });
-        await refreshMyRecords();
+        await Promise.all([refreshMyRecords(), refreshSets()]);
         setHeader(); showExams(); return;
       }
       if (await rpc("zensho_admin_login", { p_id: id, p_pw: pw })) {
-        user = { admin: true, id, pw }; setHeader(); showAdmin(); return;
+        user = { admin: true, id, pw }; setHeader(); showAdminMenu(); return;
       }
       err.textContent = "IDまたはパスワードが違います。";
     } catch (ex) {
@@ -276,9 +302,9 @@ function showLogin() {
 }
 
 // ---------- 検定の選択 ----------
-// 問題データ（data/questions.js）がそろっている級・部門だけを選べるようにする
+// 問題が読み込まれている級・部門だけを選べるようにする
 function readyLevels(exam) {
-  return exam.levels.filter(l => (QUESTIONS[l.questions] || []).length >= l.questionCount);
+  return qsets.filter(s => s.exam_id === exam.id && s.total > 0).map(setToLevel);
 }
 function showExams() {
   app.innerHTML = `
@@ -293,7 +319,7 @@ function showExams() {
     b.className = "pick";
     b.disabled = !ready;
     b.innerHTML = `<span class="t">${esc(exam.name)}</span>
-      <span class="s">${esc(exam.desc)}</span>
+      ${ready ? `<span class="s">${levels.map(l => esc(l.name)).join("／")}</span>` : ""}
       <span><span class="badge ${ready ? "on" : ""}">${ready ? levels.length + "区分" : "問題準備中"}</span></span>`;
     if (ready) b.onclick = () => showLevels(exam);
     grid.appendChild(b);
@@ -311,7 +337,7 @@ function showLevels(exam) {
     </div>`;
   const grid = document.getElementById("levelGrid");
   readyLevels(exam).forEach(level => {
-    const recs = recordsOf(myRecords, exam.id, level.id);
+    const recs = recordsOf(myRecords, exam.id, level.name);
     const best = recs.length ? Math.max(...recs.map(h => h.score)) : null;
     const b = document.createElement("button");
     b.className = "pick";
@@ -355,9 +381,22 @@ function showIntro(exam, level) {
 }
 
 // ---------- 出題 ----------
-function startQuiz(exam, level) {
-  const all = QUESTIONS[level.questions] || [];
-  const questions = all.slice(0, level.questionCount).map((q, i) => Object.assign({ no: i + 1 }, q));
+const setCache = {};   // 取得済みの問題（セット番号 → 問題の配列）
+async function startQuiz(exam, level) {
+  loading("問題を読み込んでいます…");
+  let all = setCache[level.setId];
+  if (!all) {
+    try { all = await rpc("zensho_get_set", { p_id: user.id, p_pw: user.pw, p_set_id: level.setId }) || []; }
+    catch (ex) { showError("問題を読み込めませんでした。（" + (ex.message || ex) + "）", () => startQuiz(exam, level)); return; }
+    setCache[level.setId] = all;
+  }
+  // 出題数が問題数より少ないときは、問題の順番を保ったまま無作為に選ぶ
+  let picked = all.map((q, i) => i);
+  if (level.questionCount < all.length) {
+    for (let i = picked.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [picked[i], picked[j]] = [picked[j], picked[i]]; }
+    picked = picked.slice(0, level.questionCount).sort((a, b) => a - b);
+  }
+  const questions = picked.map((k, i) => Object.assign({}, all[k], { no: i + 1 }));
   session = {
     exam, level, questions,
     answers: new Array(questions.length).fill(null),
@@ -484,13 +523,16 @@ function finishQuiz() {
 async function saveResult(exam, level, questions, answers, result) {
   loading("採点結果を記録しています…");
   try {
-    const count = await rpc("zensho_save_result", {
+    let count = await rpc("zensho_save_result", {
       p_id: user.id, p_pw: user.pw,
       p_exam_id: exam.id, p_level_id: level.id, p_exam_name: exam.name, p_level_name: level.name,
       p_score: result.score, p_correct: result.correct, p_total: result.total,
       p_minutes: result.minutes, p_answers: result.answers
     });
-    try { await refreshMyRecords(); } catch (e) { /* 一覧の再取得に失敗しても結果表示は続ける */ }
+    try {
+      await refreshMyRecords();
+      count = recordsOf(myRecords, exam.id, level.name).length;   // 画面の実施回数と数え方をそろえる
+    } catch (e) { /* 一覧の再取得に失敗しても結果表示は続ける */ }
     showResult(exam, level, questions, answers, result, count);
   } catch (ex) {
     showError("採点結果を記録できませんでした。（" + (ex.message || ex) + "）",
@@ -583,18 +625,56 @@ async function showMyRecords() {
   document.getElementById("back").onclick = showExams;
 }
 
-// ---------- 先生用：成績一覧 ----------
+// ---------- 管理者メニュー ----------
+function showAdminMenu() {
+  app.innerHTML = `
+    <div class="card">
+      <h2>管理者メニュー</h2>
+      <div class="menu">
+        <button class="pick big" id="mProgress">
+          <span class="t">生徒の進捗状況</span>
+          <span class="s">クラスごとに、検定・級（部門）別の実施回数と点数を確認します。CSVでダウンロードもできます。</span>
+        </button>
+        <button class="pick big" id="mImport">
+          <span class="t">問題を読み込む</span>
+          <span class="s">CSV（Excel）やJSONの問題ファイルを読み込んで、学習者が解けるようにします。</span>
+        </button>
+      </div>
+    </div>`;
+  document.getElementById("mProgress").onclick = () => showAdmin("all", true);
+  document.getElementById("mImport").onclick = () => showImport(true);
+}
+function backToMenuButton() {
+  return `<p style="margin:20px 0 0"><button class="btn" id="toMenu">← 管理者メニューに戻る</button></p>`;
+}
+function bindBackToMenu() { document.getElementById("toMenu").onclick = showAdminMenu; }
+
+// ---------- 管理者：生徒の進捗状況 ----------
 let overview = null;   // 先生用：{ students, records }
+// 表の列：読み込み済みの問題セット＋（削除済みなど）成績だけが残っている級・部門
 function allLevels() {
   const out = [];
-  EXAMS.forEach(exam => exam.levels.forEach(level => out.push({ exam, level })));
+  const seen = new Set();
+  qsets.forEach(s => {
+    const exam = EXAMS.find(e => e.id === s.exam_id) || { id: s.exam_id, name: s.exam_id };
+    out.push({ exam, level: setToLevel(s) });
+    seen.add(s.exam_id + "/" + s.level_name);
+  });
+  (overview ? overview.records : []).forEach(r => {
+    const k = r.exam_id + "/" + r.level_name;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ exam: { id: r.exam_id, name: r.exam_name }, level: { id: r.level_id, name: r.level_name } });
+  });
   return out;
 }
 async function showAdmin(kumi, reload) {
   kumi = kumi || "all";
   if (!overview || reload) {
     loading("成績を読み込んでいます…");
-    try { overview = await rpc("zensho_admin_overview", { p_id: user.id, p_pw: user.pw }); } catch (ex) {
+    try {
+      [overview] = await Promise.all([rpc("zensho_admin_overview", { p_id: user.id, p_pw: user.pw }), refreshSets()]);
+    } catch (ex) {
       showError("成績を読み込めませんでした。（" + (ex.message || ex) + "）", () => showAdmin(kumi, true)); return;
     }
   }
@@ -604,7 +684,7 @@ async function showAdmin(kumi, reload) {
   const students = STUDENTS.filter(s => kumi === "all" || s.grade + "-" + s.kumi === kumi);
   app.innerHTML = `
     <div class="card">
-      <h2>成績一覧（先生用）</h2>
+      <h2>生徒の進捗状況</h2>
       <p class="muted" style="margin-top:0">各セルは「実施回数／最新の点数／最高点」です。</p>
       <div class="filter">
         <button class="btn small" data-k="all">全クラス</button>
@@ -617,14 +697,16 @@ async function showAdmin(kumi, reload) {
           ${levels.map(l => `<th>${esc(l.exam.name)}<br>${esc(l.level.name)}</th>`).join("")}</tr>
         ${students.map(s => `<tr><td>${esc(s.id)}</td><td class="num">${s.grade}</td><td class="num">${s.kumi}</td><td class="num">${s.no}</td><td>${esc(s.name)}</td>
           ${levels.map(l => {
-            const hs = recordsOf(studentRecords(s.id), l.exam.id, l.level.id);
+            const hs = recordsOf(studentRecords(s.id), l.exam.id, l.level.name);
             if (!hs.length) return `<td class="muted">―</td>`;
             const last = hs[hs.length - 1].score;
             const best = Math.max(...hs.map(h => h.score));
             return `<td>${hs.length}回／${last}点／${best}点</td>`;
           }).join("")}</tr>`).join("")}
       </table></div>
+      ${backToMenuButton()}
     </div>`;
+  bindBackToMenu();
   document.querySelectorAll("[data-k]").forEach(b => {
     if (b.dataset.k === kumi) b.classList.add("primary");
     b.onclick = () => showAdmin(b.dataset.k);
@@ -636,13 +718,215 @@ function studentRecords(id) { return overview.records.filter(r => r.student_id =
 function downloadCsv() {
   const lines = [["ID", "学年", "組", "番号", "氏名", "検定", "級・部門", "回数", "実施日時", "点数", "正解数", "問題数", "所要時間(分)"]];
   overview.students.forEach(s => allLevels().forEach(l => {
-    recordsOf(studentRecords(s.id), l.exam.id, l.level.id).forEach((h, i) =>
+    recordsOf(studentRecords(s.id), l.exam.id, l.level.name).forEach((h, i) =>
       lines.push([s.id, s.grade, s.kumi, s.no, s.name, l.exam.name, l.level.name, i + 1, fmtDate(h.date), h.score, h.correct, h.total, h.minutes]));
   }));
   const csv = "﻿" + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   a.download = "学習記録.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- 管理者：問題を読み込む ----------
+const CSV_COLUMNS = ["問題文", "枠囲み", "記述", "選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ", "正解", "解説"];
+let importData = null;   // 読み込んだファイルの内容 { questions, meta, errors, fileName }
+
+async function showImport(reload) {
+  if (reload || !qsets.length) {
+    loading("読み込み済みの問題を確認しています…");
+    try { await refreshSets(); } catch (ex) {
+      showError("問題の一覧を読み込めませんでした。（" + (ex.message || ex) + "）", () => showImport(true)); return;
+    }
+  }
+  importData = null;
+  app.innerHTML = `
+    <div class="card">
+      <h2>問題を読み込む</h2>
+      <p class="muted" style="margin-top:0">CSV（Excelで作成できます）またはJSONの問題ファイルを選んでください。
+        同じ検定・同じ級（部門）名で読み込むと、前の問題は新しい内容に置き換わります。</p>
+      <div class="form">
+        <label>検定<select id="iExam">${EXAMS.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select></label>
+        <label>級・部門の名前<input id="iLevel" placeholder="例：3級、総合模擬問題 第1回"></label>
+        <label>制限時間（分）<input id="iTime" type="number" min="1" value="50"></label>
+        <label>合格点<input id="iPass" type="number" min="0" max="100" value="70"></label>
+        <label>1回に出題する問題数<input id="iCount" type="number" min="1" placeholder="空欄＝すべて"></label>
+        <label>問題ファイル<input id="iFile" type="file" accept=".csv,.json,text/csv,application/json"></label>
+      </div>
+      <p style="margin:4px 0 0"><button class="btn small" id="template">CSVのひな形をダウンロード</button></p>
+      <div id="preview"></div>
+      <div style="margin-top:16px"><button class="btn primary" id="iSave" disabled>この内容で保存する</button></div>
+    </div>
+    <div class="card">
+      <h2>読み込み済みの問題</h2>
+      ${qsets.length === 0 ? '<p class="muted">まだ問題が読み込まれていません。</p>' : `
+      <div class="tablewrap"><table>
+        <tr><th>検定</th><th>級・部門</th><th>問題数</th><th>出題数</th><th>制限時間</th><th>合格点</th><th>更新日時</th><th></th></tr>
+        ${qsets.map(s => `<tr><td>${esc(examName(s.exam_id))}</td><td>${esc(s.level_name)}</td>
+          <td class="num">${s.total}問</td><td class="num">${Math.min(s.question_count, s.total)}問</td>
+          <td class="num">${s.time_limit}分</td><td class="num">${s.pass_score}点</td><td>${fmtDate(s.updated_at)}</td>
+          <td><button class="btn small" data-del="${s.id}">削除</button></td></tr>`).join("")}
+      </table></div>`}
+      ${backToMenuButton()}
+    </div>`;
+  bindBackToMenu();
+  document.getElementById("template").onclick = downloadTemplate;
+  document.getElementById("iFile").onchange = e => { if (e.target.files[0]) readQuestionFile(e.target.files[0]); };
+  document.getElementById("iSave").onclick = saveImport;
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => deleteSet(Number(b.dataset.del)));
+}
+function examName(id) { const e = EXAMS.find(x => x.id === id); return e ? e.name : id; }
+
+// Excel の CSV は Shift_JIS のことが多いので、UTF-8 で読めなければ Shift_JIS として読む
+async function readText(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/^﻿/, ""); }
+  catch (e) { return new TextDecoder("shift_jis").decode(buf); }
+}
+function parseCsv(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(v => v.trim() !== ""));
+}
+function answerIndex(v) {
+  const s = String(v).trim().toUpperCase();
+  const map = { "ア": 0, "イ": 1, "ウ": 2, "エ": 3, "1": 0, "2": 1, "3": 2, "4": 3, "A": 0, "B": 1, "C": 2, "D": 3, "１": 0, "２": 1, "３": 2, "４": 3 };
+  return s in map ? map[s] : null;
+}
+function questionsFromCsv(text) {
+  const rows = parseCsv(text);
+  const errors = [], questions = [];
+  if (!rows.length) return { questions, errors: ["ファイルが空です。"] };
+  const head = rows[0].map(h => h.trim());
+  const col = name => head.indexOf(name);
+  ["問題文", "選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ", "正解"].forEach(n => {
+    if (col(n) < 0) errors.push(`1行目に「${n}」の列がありません。ひな形の列名と同じにしてください。`);
+  });
+  if (errors.length) return { questions, errors };
+  const get = (r, n) => col(n) >= 0 ? (r[col(n)] || "").trim() : "";
+  rows.slice(1).forEach((r, i) => {
+    const line = i + 2;
+    const q = {
+      q: get(r, "問題文"),
+      choices: ["選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ"].map(n => get(r, n)),
+      answer: answerIndex(get(r, "正解")),
+      exp: get(r, "解説")
+    };
+    if (get(r, "枠囲み")) q.box = get(r, "枠囲み");
+    if (get(r, "記述")) q.items = get(r, "記述").split(/\r?\n/).filter(Boolean);
+    const msg = checkQuestion(q);
+    if (msg) errors.push(`${line}行目：${msg}`); else questions.push(q);
+  });
+  return { questions, errors };
+}
+function questionsFromJson(text) {
+  let data;
+  try { data = JSON.parse(text); } catch (e) { return { questions: [], errors: ["JSONの形式が正しくありません。"] }; }
+  const list = Array.isArray(data) ? data : data.questions;
+  if (!Array.isArray(list)) return { questions: [], errors: ["questions（問題の配列）が見つかりません。"] };
+  const errors = [], questions = [];
+  list.forEach((q, i) => { const msg = checkQuestion(q); if (msg) errors.push(`${i + 1}問目：${msg}`); else questions.push(q); });
+  const meta = Array.isArray(data) ? {} : data;
+  return { questions, errors, meta };
+}
+function checkQuestion(q) {
+  if (!q || typeof q.q !== "string" || !q.q.trim()) return "問題文がありません。";
+  if (!Array.isArray(q.choices) || q.choices.length !== 4 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が4つそろっていません。";
+  if (![0, 1, 2, 3].includes(q.answer)) return "正解が「ア・イ・ウ・エ」のどれかになっていません。";
+  return null;
+}
+
+async function readQuestionFile(file) {
+  const text = await readText(file);
+  const isJson = /\.json$/i.test(file.name) || /^\s*[\[{]/.test(text);
+  importData = Object.assign({ fileName: file.name, meta: {} }, isJson ? questionsFromJson(text) : questionsFromCsv(text));
+  // JSON に書かれた設定があれば、入力欄に反映する
+  const m = importData.meta || {};
+  if (m.exam_id && EXAMS.some(e => e.id === m.exam_id)) document.getElementById("iExam").value = m.exam_id;
+  if (m.level_name) document.getElementById("iLevel").value = m.level_name;
+  if (m.time_limit) document.getElementById("iTime").value = m.time_limit;
+  if (m.pass_score) document.getElementById("iPass").value = m.pass_score;
+  if (m.question_count) document.getElementById("iCount").value = m.question_count;
+  if (!document.getElementById("iLevel").value) document.getElementById("iLevel").value = file.name.replace(/\.(csv|json)$/i, "");
+  renderPreview();
+}
+function renderPreview() {
+  const { questions, errors, fileName } = importData;
+  const ok = questions.length > 0 && errors.length === 0;
+  document.getElementById("preview").innerHTML = `
+    <div class="pv ${ok ? "ok" : "ng"}">
+      <b>${esc(fileName)}</b>：${questions.length}問を読み込みました。
+      ${errors.length ? `<div class="pverr">直してほしいところが ${errors.length}件 あります（このままでは保存できません）。
+        <ul>${errors.slice(0, 20).map(e => `<li>${esc(e)}</li>`).join("")}</ul>${errors.length > 20 ? "ほか" + (errors.length - 20) + "件" : ""}</div>` : ""}
+    </div>
+    ${questions.length ? `<details class="ritem pvq"><summary><span class="sum">読み込んだ問題を確認する（先頭の3問）</span></summary><div class="body">
+      ${questions.slice(0, 3).map((q, i) => `<div class="pvone"><b>問${i + 1}</b>${questionBody(Object.assign({ no: i + 1 }, q))}
+        ${q.choices.map((c, k) => `<div class="rc ${k === q.answer ? "correct" : ""}"><b>${KANA[k]}</b>　${esc(c)}${k === q.answer ? "<b>　← 正解</b>" : ""}</div>`).join("")}
+        ${q.exp ? `<div class="exp"><b>解説</b><br>${esc(q.exp)}</div>` : ""}</div>`).join("")}
+    </div></details>` : ""}`;
+  document.getElementById("iSave").disabled = !ok;
+}
+async function saveImport() {
+  const examId = document.getElementById("iExam").value;
+  const levelName = document.getElementById("iLevel").value.trim();
+  const time = parseInt(document.getElementById("iTime").value, 10);
+  const pass = parseInt(document.getElementById("iPass").value, 10);
+  const countIn = parseInt(document.getElementById("iCount").value, 10);
+  const total = importData.questions.length;
+  if (!levelName) { alert("級・部門の名前を入力してください。"); return; }
+  if (!(time > 0) || !(pass >= 0 && pass <= 100)) { alert("制限時間と合格点を正しく入力してください。"); return; }
+  const count = countIn > 0 ? Math.min(countIn, total) : total;
+  const same = qsets.find(s => s.exam_id === examId && s.level_name === levelName);
+  const msg = (same ? `「${examName(examId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定：${examName(examId)}\n級・部門：${levelName}\n問題数：${total}問（1回に${count}問出題）\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`;
+  if (!confirm(msg)) return;
+  const btn = document.getElementById("iSave");
+  btn.disabled = true; btn.textContent = "保存しています…";
+  try {
+    const id = await rpc("zensho_admin_save_set", {
+      p_id: user.id, p_pw: user.pw, p_exam_id: examId, p_level_name: levelName,
+      p_question_count: count, p_time_limit: time, p_pass_score: pass, p_questions: importData.questions
+    });
+    delete setCache[id];
+    alert("保存しました。学習者がログインすると、この問題を選べるようになります。");
+    showImport(true);
+  } catch (ex) {
+    alert("保存できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で保存する";
+  }
+}
+async function deleteSet(id) {
+  const s = qsets.find(x => x.id === id);
+  if (!s || !confirm(`「${examName(s.exam_id)}　${s.level_name}」（${s.total}問）を削除しますか？\n学習者の成績の記録は残ります。`)) return;
+  try {
+    await rpc("zensho_admin_delete_set", { p_id: user.id, p_pw: user.pw, p_set_id: id });
+    delete setCache[id];
+    showImport(true);
+  } catch (ex) { alert("削除できませんでした。（" + (ex.message || ex) + "）"); }
+}
+function downloadTemplate() {
+  const rows = [CSV_COLUMNS,
+    ["コンピュータの五大装置のうち、四則演算などの演算を行う装置はどれか。", "", "", "演算装置", "記憶装置", "制御装置", "出力装置", "ア", "四則演算や論理演算を行うのは演算装置。"],
+    ["次の文の（①）にあてはまる語句はどれか。", "データの内容を保ったままファイルサイズを小さくすることを（①）という。", "", "解凍", "暗号化", "復号", "圧縮", "エ", "ファイルサイズを小さくすることを圧縮という。"],
+    ["正しいものをすべて挙げた組み合わせはどれか。", "", "a　1バイトは8ビットである。\nb　1KBは10バイトである。\nc　4ビットで16通りを表せる。", "a", "a，c", "b，c", "a，b，c", "イ", "1KBは約1,000バイト。4ビットは2の4乗＝16通り。"]];
+  const csv = "﻿" + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "問題ひな形.csv";
   a.click();
   URL.revokeObjectURL(a.href);
 }
