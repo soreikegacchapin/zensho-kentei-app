@@ -1,6 +1,10 @@
-// 検定の一覧
-// 級・部門と問題は、管理者画面の「問題を読み込む」で Supabase に保存する。
-// 問題が読み込まれていない検定は「問題準備中」と表示される。
+// 検定と級・部門の一覧
+// 問題は、管理者画面の「問題を読み込む」で級・部門ごとに Supabase に保存する。
+// 級・部門のない検定は、検定そのものに問題を保存する。
+// 問題が読み込まれていない級・部門は「問題準備中」と表示される。
+//
+// id は Supabase に保存する問題・成績の「検定」欄に使うので、一度使ったら変えないこと。
+// （情報基礎の "joho" は以前からの id をそのまま使っている）
 //
 // 読み込める問題ファイル：
 //   ・CSV（Excel で作成可）：管理者画面の「ひな形をダウンロード」で列の並びを確認できる
@@ -14,10 +18,45 @@
 //       exp:     解説
 
 window.EXAMS = [
-  { id: "joho",   name: "情報基礎" },
-  { id: "boki",   name: "簿記実務検定" },
-  { id: "bunsho", name: "ビジネス文書実務検定" },
-  { id: "keisan", name: "ビジネス計算実務検定" },
-  { id: "keizai", name: "ビジネスコミュニケーション検定・商業経済検定" },
-  { id: "eigo",   name: "英語検定" }
+  { id: "boki", name: "簿記実務検定", levels: [
+    { id: "boki1", name: "1級" },
+    { id: "boki2", name: "2級" }
+  ] },
+  { id: "bunsho", name: "ビジネス文書実務検定", levels: [
+    { id: "bunsho1", name: "1級" },
+    { id: "bunsho2", name: "2級" }
+  ] },
+  { id: "eigo", name: "英語検定", levels: [
+    { id: "eigo1", name: "1級" },
+    { id: "eigo2", name: "2級" },
+    { id: "eigo3", name: "3級" }
+  ] },
+  { id: "bizcom", name: "ビジネスコミュニケーション検定", levels: [] },
+  { id: "johoshori", name: "情報処理検定", levels: [
+    { id: "joho",      name: "情報基礎" },
+    { id: "joho_shori", name: "情報処理" },
+    { id: "joho_prog", name: "プログラミング" },
+    { id: "joho_soft", name: "ソフトウェア活用" },
+    { id: "joho_net",  name: "ネットワーク管理" }
+  ] },
+  { id: "shokei", name: "商業経済検定", levels: [
+    { id: "shokei_kiso",   name: "ビジネス基礎" },
+    { id: "shokei_mkt",    name: "マーケティング" },
+    { id: "shokei_kaihatsu", name: "商品開発と流通" },
+    { id: "shokei_hoki",   name: "ビジネス法規" },
+    { id: "shokei_mgmt",   name: "ビジネスマネジメント" }
+  ] },
+  { id: "zaimu_bunseki", name: "財務諸表分析", levels: [] },
+  { id: "zaimu_kaikei",  name: "財務会計",     levels: [] },
+  { id: "kanri_kaikei",  name: "管理会計",     levels: [] }
 ];
+
+// 問題を保存する単位（級・部門。級・部門のない検定は検定そのもの）の一覧
+window.UNITS = [];
+window.EXAMS.forEach(exam => {
+  if (exam.levels.length === 0) {
+    window.UNITS.push({ id: exam.id, name: exam.name, exam, level: null });
+  } else {
+    exam.levels.forEach(level => window.UNITS.push({ id: level.id, name: exam.name + "　" + level.name, exam, level }));
+  }
+});

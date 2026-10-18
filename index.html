@@ -302,10 +302,14 @@ function showLogin() {
 }
 
 // ---------- 検定の選択 ----------
-// 問題が読み込まれている級・部門だけを選べるようにする
-function readyLevels(exam) {
-  return qsets.filter(s => s.exam_id === exam.id && s.total > 0).map(setToLevel);
+// 級・部門（級・部門のない検定は検定そのもの）に読み込まれている問題
+function readyLevels(unit) {
+  return qsets.filter(s => s.exam_id === unit.id && s.total > 0).map(setToLevel);
 }
+function unitById(id) { return UNITS.find(u => u.id === id); }
+function unitsOf(exam) { return UNITS.filter(u => u.exam === exam); }
+function unitName(id) { const u = unitById(id); return u ? u.name : id; }
+
 function showExams() {
   app.innerHTML = `
     <div class="card">
@@ -314,29 +318,53 @@ function showExams() {
     </div>`;
   const grid = document.getElementById("examGrid");
   EXAMS.forEach(exam => {
-    const levels = readyLevels(exam), ready = levels.length > 0;
+    const ready = unitsOf(exam).some(u => readyLevels(u).length > 0);
     const b = document.createElement("button");
     b.className = "pick";
     b.disabled = !ready;
     b.innerHTML = `<span class="t">${esc(exam.name)}</span>
-      ${ready ? `<span class="s">${levels.map(l => esc(l.name)).join("／")}</span>` : ""}
-      <span><span class="badge ${ready ? "on" : ""}">${ready ? levels.length + "区分" : "問題準備中"}</span></span>`;
-    if (ready) b.onclick = () => showLevels(exam);
+      ${exam.levels.length ? `<span class="s">${exam.levels.map(l => esc(l.name)).join("／")}</span>` : ""}
+      <span><span class="badge ${ready ? "on" : ""}">${ready ? "学習できます" : "問題準備中"}</span></span>`;
+    if (ready) b.onclick = () => exam.levels.length ? showDivisions(exam) : showLevels(unitsOf(exam)[0]);
     grid.appendChild(b);
   });
 }
 
 // ---------- 級・部門の選択 ----------
-function showLevels(exam) {
+function showDivisions(exam) {
   app.innerHTML = `
     <div class="card">
       <p class="muted" style="margin:0 0 4px">${esc(exam.name)}</p>
       <h2>級・部門を選んでください</h2>
-      <div class="grid" id="levelGrid"></div>
+      <div class="grid" id="divGrid"></div>
       <p style="margin:20px 0 0"><button class="btn" id="back">← 検定の選択に戻る</button></p>
     </div>`;
+  const grid = document.getElementById("divGrid");
+  unitsOf(exam).forEach(unit => {
+    const sets = readyLevels(unit);
+    const b = document.createElement("button");
+    b.className = "pick";
+    b.disabled = sets.length === 0;
+    b.innerHTML = `<span class="t">${esc(unit.level.name)}</span>
+      <span><span class="badge ${sets.length ? "on" : ""}">${sets.length ? "問題 " + sets.length + "種類" : "問題準備中"}</span></span>`;
+    if (sets.length) b.onclick = () => showLevels(unit);
+    grid.appendChild(b);
+  });
+  document.getElementById("back").onclick = showExams;
+}
+
+// ---------- 問題の選択（級・部門に読み込まれている問題の一覧） ----------
+function showLevels(exam) {
+  const unit = exam;
+  app.innerHTML = `
+    <div class="card">
+      <p class="muted" style="margin:0 0 4px">${esc(unit.name)}</p>
+      <h2>問題を選んでください</h2>
+      <div class="grid" id="levelGrid"></div>
+      <p style="margin:20px 0 0"><button class="btn" id="back">← ${unit.level ? "級・部門" : "検定"}の選択に戻る</button></p>
+    </div>`;
   const grid = document.getElementById("levelGrid");
-  readyLevels(exam).forEach(level => {
+  readyLevels(unit).forEach(level => {
     const recs = recordsOf(myRecords, exam.id, level.name);
     const best = recs.length ? Math.max(...recs.map(h => h.score)) : null;
     const b = document.createElement("button");
@@ -347,7 +375,7 @@ function showLevels(exam) {
     b.onclick = () => showIntro(exam, level);
     grid.appendChild(b);
   });
-  document.getElementById("back").onclick = showExams;
+  document.getElementById("back").onclick = () => unit.level ? showDivisions(unit.exam) : showExams();
 }
 
 // ---------- 試験の案内 ----------
@@ -616,7 +644,7 @@ async function showMyRecords() {
       <h2>学習記録</h2>
       ${rows.length === 0 ? '<p class="muted">まだ記録がありません。</p>' : `
       <div class="tablewrap"><table>
-        <tr><th>実施日時</th><th>検定</th><th>級・部門</th><th>回数</th><th>点数</th><th>正解数</th></tr>
+        <tr><th>実施日時</th><th>検定・級（部門）</th><th>問題</th><th>回数</th><th>点数</th><th>正解数</th></tr>
         ${rows.map(r => `<tr><td>${fmtDate(r.h.date)}</td><td>${esc(r.exam)}</td><td>${esc(r.level)}</td>
           <td class="num">${r.n}回目</td><td class="num">${r.h.score}点</td><td class="num">${r.h.correct}/${r.h.total}</td></tr>`).join("")}
       </table></div>`}
@@ -656,7 +684,7 @@ function allLevels() {
   const out = [];
   const seen = new Set();
   qsets.forEach(s => {
-    const exam = EXAMS.find(e => e.id === s.exam_id) || { id: s.exam_id, name: s.exam_id };
+    const exam = { id: s.exam_id, name: unitName(s.exam_id) };
     out.push({ exam, level: setToLevel(s) });
     seen.add(s.exam_id + "/" + s.level_name);
   });
@@ -716,7 +744,7 @@ async function showAdmin(kumi, reload) {
 }
 function studentRecords(id) { return overview.records.filter(r => r.student_id === id); }
 function downloadCsv() {
-  const lines = [["ID", "学年", "組", "番号", "氏名", "検定", "級・部門", "回数", "実施日時", "点数", "正解数", "問題数", "所要時間(分)"]];
+  const lines = [["ID", "学年", "組", "番号", "氏名", "検定・級（部門）", "問題", "回数", "実施日時", "点数", "正解数", "問題数", "所要時間(分)"]];
   overview.students.forEach(s => allLevels().forEach(l => {
     recordsOf(studentRecords(s.id), l.exam.id, l.level.name).forEach((h, i) =>
       lines.push([s.id, s.grade, s.kumi, s.no, s.name, l.exam.name, l.level.name, i + 1, fmtDate(h.date), h.score, h.correct, h.total, h.minutes]));
@@ -745,10 +773,12 @@ async function showImport(reload) {
     <div class="card">
       <h2>問題を読み込む</h2>
       <p class="muted" style="margin-top:0">CSV（Excelで作成できます）またはJSONの問題ファイルを選んでください。
-        同じ検定・同じ級（部門）名で読み込むと、前の問題は新しい内容に置き換わります。</p>
+        同じ検定・級（部門）に同じ問題名で読み込むと、前の問題は新しい内容に置き換わります。</p>
       <div class="form">
-        <label>検定<select id="iExam">${EXAMS.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select></label>
-        <label>級・部門の名前<input id="iLevel" placeholder="例：3級、総合模擬問題 第1回"></label>
+        <label>検定・級（部門）<select id="iExam">${EXAMS.map(e => e.levels.length
+          ? `<optgroup label="${esc(e.name)}">${unitsOf(e).map(u => `<option value="${u.id}">${esc(e.name)}　${esc(u.level.name)}</option>`).join("")}</optgroup>`
+          : `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select></label>
+        <label>問題の名前<input id="iLevel" placeholder="例：総合模擬問題 第1回、第100回 過去問"></label>
         <label>制限時間（分）<input id="iTime" type="number" min="1" value="50"></label>
         <label>合格点<input id="iPass" type="number" min="0" max="100" value="70"></label>
         <label>1回に出題する問題数<input id="iCount" type="number" min="1" placeholder="空欄＝すべて"></label>
@@ -762,8 +792,8 @@ async function showImport(reload) {
       <h2>読み込み済みの問題</h2>
       ${qsets.length === 0 ? '<p class="muted">まだ問題が読み込まれていません。</p>' : `
       <div class="tablewrap"><table>
-        <tr><th>検定</th><th>級・部門</th><th>問題数</th><th>出題数</th><th>制限時間</th><th>合格点</th><th>更新日時</th><th></th></tr>
-        ${qsets.map(s => `<tr><td>${esc(examName(s.exam_id))}</td><td>${esc(s.level_name)}</td>
+        <tr><th>検定・級（部門）</th><th>問題</th><th>問題数</th><th>出題数</th><th>制限時間</th><th>合格点</th><th>更新日時</th><th></th></tr>
+        ${qsets.map(s => `<tr><td>${esc(unitName(s.exam_id))}</td><td>${esc(s.level_name)}</td>
           <td class="num">${s.total}問</td><td class="num">${Math.min(s.question_count, s.total)}問</td>
           <td class="num">${s.time_limit}分</td><td class="num">${s.pass_score}点</td><td>${fmtDate(s.updated_at)}</td>
           <td><button class="btn small" data-del="${s.id}">削除</button></td></tr>`).join("")}
@@ -776,7 +806,6 @@ async function showImport(reload) {
   document.getElementById("iSave").onclick = saveImport;
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => deleteSet(Number(b.dataset.del)));
 }
-function examName(id) { const e = EXAMS.find(x => x.id === id); return e ? e.name : id; }
 
 // Excel の CSV は Shift_JIS のことが多いので、UTF-8 で読めなければ Shift_JIS として読む
 async function readText(file) {
@@ -856,7 +885,7 @@ async function readQuestionFile(file) {
   importData = Object.assign({ fileName: file.name, meta: {} }, isJson ? questionsFromJson(text) : questionsFromCsv(text));
   // JSON に書かれた設定があれば、入力欄に反映する
   const m = importData.meta || {};
-  if (m.exam_id && EXAMS.some(e => e.id === m.exam_id)) document.getElementById("iExam").value = m.exam_id;
+  if (m.exam_id && unitById(m.exam_id)) document.getElementById("iExam").value = m.exam_id;
   if (m.level_name) document.getElementById("iLevel").value = m.level_name;
   if (m.time_limit) document.getElementById("iTime").value = m.time_limit;
   if (m.pass_score) document.getElementById("iPass").value = m.pass_score;
@@ -887,12 +916,12 @@ async function saveImport() {
   const pass = parseInt(document.getElementById("iPass").value, 10);
   const countIn = parseInt(document.getElementById("iCount").value, 10);
   const total = importData.questions.length;
-  if (!levelName) { alert("級・部門の名前を入力してください。"); return; }
+  if (!levelName) { alert("問題の名前を入力してください。"); return; }
   if (!(time > 0) || !(pass >= 0 && pass <= 100)) { alert("制限時間と合格点を正しく入力してください。"); return; }
   const count = countIn > 0 ? Math.min(countIn, total) : total;
   const same = qsets.find(s => s.exam_id === examId && s.level_name === levelName);
-  const msg = (same ? `「${examName(examId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
-    `検定：${examName(examId)}\n級・部門：${levelName}\n問題数：${total}問（1回に${count}問出題）\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`;
+  const msg = (same ? `「${unitName(examId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定・級（部門）：${unitName(examId)}\n問題の名前：${levelName}\n問題数：${total}問（1回に${count}問出題）\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`;
   if (!confirm(msg)) return;
   const btn = document.getElementById("iSave");
   btn.disabled = true; btn.textContent = "保存しています…";
@@ -911,7 +940,7 @@ async function saveImport() {
 }
 async function deleteSet(id) {
   const s = qsets.find(x => x.id === id);
-  if (!s || !confirm(`「${examName(s.exam_id)}　${s.level_name}」（${s.total}問）を削除しますか？\n学習者の成績の記録は残ります。`)) return;
+  if (!s || !confirm(`「${unitName(s.exam_id)}　${s.level_name}」（${s.total}問）を削除しますか？\n学習者の成績の記録は残ります。`)) return;
   try {
     await rpc("zensho_admin_delete_set", { p_id: user.id, p_pw: user.pw, p_set_id: id });
     delete setCache[id];
