@@ -17,30 +17,38 @@
 //       answer:  正解の番号（0=ア, 1=イ, 2=ウ, 3=エ）
 //       exp:     解説
 
+// cbt: true … 全商のCBT方式の試験に移行する区分（全商「CBT体験版の公開について」の一覧による）
+//   ・簿記実務検定 2級・3級
+//   ・ビジネス文書実務検定 1級〜3級（速度部門。このアプリは4択のため、速度の練習には対応しない）
+//   ・情報処理検定 情報基礎・情報処理（筆記）
+//   ・商業経済検定 3級「ビジネス基礎」
+//   ・ビジネスコミュニケーション検定
 window.EXAMS = [
   { id: "boki", name: "簿記実務検定", levels: [
     { id: "boki1", name: "1級" },
-    { id: "boki2", name: "2級" }
+    { id: "boki2", name: "2級", cbt: true },
+    { id: "boki3", name: "3級", cbt: true }
   ] },
   { id: "bunsho", name: "ビジネス文書実務検定", levels: [
-    { id: "bunsho1", name: "1級" },
-    { id: "bunsho2", name: "2級" }
+    { id: "bunsho1", name: "1級", cbt: true },
+    { id: "bunsho2", name: "2級", cbt: true },
+    { id: "bunsho3", name: "3級", cbt: true }
   ] },
   { id: "eigo", name: "英語検定", levels: [
     { id: "eigo1", name: "1級" },
     { id: "eigo2", name: "2級" },
     { id: "eigo3", name: "3級" }
   ] },
-  { id: "bizcom", name: "ビジネスコミュニケーション検定", levels: [] },
+  { id: "bizcom", name: "ビジネスコミュニケーション検定", levels: [], cbt: true },
   { id: "johoshori", name: "情報処理検定", levels: [
-    { id: "joho",      name: "情報基礎" },
-    { id: "joho_shori", name: "情報処理" },
+    { id: "joho",      name: "情報基礎", cbt: true },
+    { id: "joho_shori", name: "情報処理（筆記）", cbt: true },
     { id: "joho_prog", name: "プログラミング" },
     { id: "joho_soft", name: "ソフトウェア活用" },
     { id: "joho_net",  name: "ネットワーク" }
   ] },
   { id: "shokei", name: "商業経済検定", levels: [
-    { id: "shokei_kiso",   name: "ビジネス基礎" },
+    { id: "shokei_kiso",   name: "ビジネス基礎（3級）", cbt: true },
     { id: "shokei_mkt",    name: "マーケティング" },
     { id: "shokei_kaihatsu", name: "商品開発と流通" },
     { id: "shokei_hoki",   name: "ビジネス法規" },
@@ -55,8 +63,8 @@ window.EXAMS = [
 window.UNITS = [];
 window.EXAMS.forEach(exam => {
   if (exam.levels.length === 0) {
-    window.UNITS.push({ id: exam.id, name: exam.name, exam, level: null });
+    window.UNITS.push({ id: exam.id, name: exam.name, exam, level: null, cbt: !!exam.cbt });
   } else {
-    exam.levels.forEach(level => window.UNITS.push({ id: level.id, name: exam.name + "　" + level.name, exam, level }));
+    exam.levels.forEach(level => window.UNITS.push({ id: level.id, name: exam.name + "　" + level.name, exam, level, cbt: !!level.cbt }));
   }
 });
