@@ -139,6 +139,8 @@
   .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
   .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
   .bitem.filled { border-color: #9dd3b4; background: #f5fbf7; }
+  .bitem.bad { border-color: #e8a3a3; background: var(--ng-soft); }
+  .eopt { display: block; font-size: 14px; padding: 2px 0; }
   .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: rgba(15, 23, 42, .35); z-index: 5; }
   .countdown span { width: 160px; height: 160px; border-radius: 50%; background: var(--card); color: var(--primary);
@@ -261,7 +263,9 @@
 <script src="data/accounts.js"></script>
 <script>
 "use strict";
-const KANA = ["ア", "イ", "ウ", "エ"];
+const KANA = ["ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク"];
+// 選択肢の記号（問題に keys があればそれを使う。例：["A", "B"]、["○", "ア", "イ"]）
+function keyOf(q, i) { return (q.keys && q.keys[i]) || KANA[i]; }
 const app = document.getElementById("app");
 
 // ---------- データベース（Supabase） ----------
@@ -668,7 +672,7 @@ function renderQuestion() {
   q.choices.forEach((c, i) => {
     const b = document.createElement("button");
     b.className = "choice" + (answers[cur] === i ? " sel" : "");
-    b.innerHTML = `<span class="k">${KANA[i]}</span><span>${esc(c)}</span>`;
+    b.innerHTML = `<span class="k">${keyOf(q, i)}</span><span>${esc(c)}</span>`;
     b.onclick = () => {
       answers[cur] = i;
       if (cur < questions.length - 1) { session.cur++; }
@@ -723,7 +727,7 @@ function confirmGrade() {
 //   計算   { type:"calc", q, answer:12000, unit:"円", exp, points }
 //   精算表 { type:"worksheet", q, rows:[{ a:"現金", v:[試算表借,試算表貸,整理借,整理貸,損益借,損益貸,貸借借,貸借貸] }], exp, points }
 //          （v の数字がない欄は null。試算表の欄は問題として表示し、残りの6欄を解答する）
-const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表" };
+const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表", text: "記述" };
 const WS_HEAD = ["試算表", "整理記入", "損益計算書", "貸借対照表"];
 function qType(q) { return q.type || "choice"; }
 
@@ -748,7 +752,7 @@ function isAnswered(q, a) {
   if (a === null || a === undefined) return false;
   switch (qType(q)) {
     case "choice": return true;
-    case "calc": return String(a).trim() !== "";
+    case "calc": case "text": return String(a).trim() !== "";
     case "journal": return ["debit", "credit"].some(s => (a[s] || []).some(r => (r.a || "").trim() || (r.n || "").trim()));
     case "worksheet": return Object.values(a.cells || {}).some(v => String(v).trim());
   }
@@ -776,6 +780,12 @@ function gradeQuestion(q, a) {
   const points = q.points || 1;
   if (type === "choice") { const ok = a === q.answer; return { earned: ok ? points : 0, points, ok }; }
   if (type === "calc") { const ok = parseAmount(a) === q.answer; return { earned: ok ? points : 0, points, ok }; }
+  if (type === "text") {
+    // 全角・半角の違いと空白は区別しない。解答用紙に印刷されている文字（suffix）まで書いても正解にする
+    const norm = s => String(s || "").normalize("NFKC").replace(/\s/g, "");
+    const t = norm(a), ok = !!t && [q.answer, ...(q.alts || [])].some(x => t === norm(x) || t === norm((q.prefix || "") + x + (q.suffix || "")));
+    return { earned: ok ? points : 0, points, ok };
+  }
   if (type === "journal") {
     const ok = !!a && sameSide(journalSide(q.debit), journalSide(a.debit)) && sameSide(journalSide(q.credit), journalSide(a.credit));
     return { earned: ok ? points : 0, points, ok };
@@ -800,6 +810,12 @@ function amountInput(key, val, cls = "") {
 }
 function answerFormHtml(q, a) {
   const type = qType(q);
+  if (type === "text") {
+    // 記述：解答用紙にもともと印刷されている文字（例：「（　）量」）があれば、入力欄の前後に表示する
+    return `<div class="calcans"><label>答え<span class="row">${esc(q.prefix || "")}
+        <input class="ans" data-k="v" autocomplete="off" value="${esc(a || "")}" style="max-width:320px;font-size:18px">${esc(q.suffix || "")}</span></label>
+      <p class="muted">問題の指示（カタカナ・漢字の字数など）に合わせて入力してください。</p></div>`;
+  }
   if (type === "calc") {
     return `<div class="calcans"><label>答え<span class="row">${amountInput("v", a)}<span>${esc(q.unit || "円")}</span></span></label>
       <p class="muted">数字で入力してください（カンマはあってもなくてもかまいません）。</p></div>`;
@@ -836,7 +852,7 @@ function bindAnswerForm(q, cur) {
   const read = () => {
     const vals = {};
     document.querySelectorAll(".qright .ans").forEach(el => vals[el.dataset.k] = el.value);
-    if (type === "calc") return vals.v;
+    if (type === "calc" || type === "text") return vals.v;
     if (type === "journal") {
       const side = s => Object.keys(vals).filter(k => k.startsWith(s + "-") && k.endsWith("-a"))
         .map(k => k.split("-")[1]).sort((x, y) => x - y).map(i => ({ a: vals[`${s}-${i}-a`], n: vals[`${s}-${i}-n`] }));
@@ -868,6 +884,11 @@ function bindAnswerForm(q, cur) {
 // 結果画面：自分の解答と正解
 function answerReviewHtml(q, a, g) {
   const type = qType(q);
+  if (type === "text") {
+    const w = s => esc(q.prefix || "") + esc(s) + esc(q.suffix || "");
+    return `<div class="rc ${g.ok ? "correct" : "wrong"}">あなたの答え：${a ? w(a) : "未解答"}</div>
+      <div class="rc correct">正解：${w(q.answer)}</div>`;
+  }
   if (type === "calc") {
     const ok = g.ok;
     return `<div class="rc ${ok ? "correct" : "wrong"}">あなたの答え：${a ? esc(a) + " " + esc(q.unit || "円") : "未解答"}</div>
@@ -997,14 +1018,14 @@ function showResult(exam, level, questions, answers, result, count) {
         <summary>
           <span class="mark ${ok ? "o" : "x"}">${ok ? "○" : "×"}</span>
           <span class="sum"><b>問${q.no}</b>　${esc(q.q)}</span>
-          <span class="ans">あなた：${a === null ? "未解答" : KANA[a]}　正解：${KANA[q.answer]}</span>
+          <span class="ans">あなた：${a === null ? "未解答" : keyOf(q, a)}　正解：${keyOf(q, q.answer)}</span>
         </summary>
         <div class="body">
           ${questionBody(q)}
           ${q.choices.map((c, k) => {
             const cls = k === q.answer ? "correct" : (k === a ? "wrong" : "");
             const tag = k === q.answer ? "　← 正解" : (k === a ? "　← あなたの解答" : "");
-            return `<div class="rc ${cls}"><b>${KANA[k]}</b>　${esc(c)}<b>${tag}</b></div>`;
+            return `<div class="rc ${cls}"><b>${keyOf(q, k)}</b>　${esc(c)}<b>${tag}</b></div>`;
           }).join("")}
           ${a === null ? '<div class="rc wrong">この問題は未解答でした。</div>' : ""}
           <div class="exp"><b>解説</b><br>${esc(q.exp)}</div>
@@ -1482,6 +1503,24 @@ async function showImport(reload) {
       <div id="bPreview"></div>
     </div>
     <div class="card">
+      <h2>全商の過去問から読み込む（商業経済検定）</h2>
+      <p class="muted" style="margin-top:0">過去問のPDF（問題と模範解答が1つのファイルになっています）から、問題と正解を自動で読み取ります。保存する前に、内容を確認してください。</p>
+      <ol class="steps">
+        <li>回と科目を選び、「全商のサイトでPDFを開く」で、PDFをパソコンに保存します。</li>
+        <li>「保存したPDFを選ぶ」でそのPDFを選ぶと、問題と正解が一覧になります。</li>
+        <li>問題文と正解を確認し、違っていれば直して、「保存する」を押します。図や表は読み取れないので、図を見て答える問題はチェックを外してください。</li>
+      </ol>
+      <div class="form">
+        <label>回<select id="eRound">${ECO_PAST.map(([r]) => `<option value="${r}">第${r}回</option>`).join("")}</select></label>
+        <label>科目<select id="eSubj">${ECO_SUBJECTS.map(s => `<option value="${s.file}">${esc(s.name)}</option>`).join("")}</select></label>
+      </div>
+      <p style="margin:0 0 12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="eOpen">全商のサイトでPDFを開く</button>
+        <label class="btn filebtn">保存したPDFを選ぶ<input id="eFile" type="file" accept=".pdf,application/pdf"></label>
+      </p>
+      <div id="ePreview"></div>
+    </div>
+    <div class="card">
       <h2>読み込み済みの問題</h2>
       ${qsets.length === 0 ? '<p class="muted">まだ問題が読み込まれていません。</p>' : `
       <div class="tablewrap"><table>
@@ -1503,6 +1542,8 @@ async function showImport(reload) {
     if (u) window.open(u, "_blank", "noopener"); else alert("この回の解答PDFは、全商のサイトで公開されていません（第92回以降に公開）。");
   };
   document.getElementById("bFile").onchange = e => { if (e.target.files[0]) readBokiPdf(e.target.files[0]); e.target.value = ""; };
+  document.getElementById("eOpen").onclick = () => window.open(ecoPastUrl(), "_blank", "noopener");
+  document.getElementById("eFile").onchange = e => { if (e.target.files[0]) readEcoPdf(e.target.files[0]); e.target.value = ""; };
   document.getElementById("template").onclick = downloadTemplate;
   document.getElementById("iFile").onchange = e => { if (e.target.files[0]) readQuestionFile(e.target.files[0]); };
   document.getElementById("iSave").onclick = saveImport;
@@ -1636,10 +1677,18 @@ function checkQuestion(q) {
     return null;
   }
   if (q.type === "calc") return typeof q.answer === "number" ? null : "答えが数字になっていません。";
-  // 選択肢は2〜4つ（全商の過去問には3択の問題もある）
-  if (!Array.isArray(q.choices) || q.choices.length < 2 || q.choices.length > 4 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が2〜4つそろっていません。";
+  if (q.type === "text") return typeof q.answer === "string" && q.answer.trim() ? null : "記述の答え（answer）がありません。";
+  // 選択肢は2〜8つ（全商の過去問には3択や、解答群が5つ・「○＋解答群」の問題もある）
+  if (!Array.isArray(q.choices) || q.choices.length < 2 || q.choices.length > 8 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が2〜8つそろっていません。";
+  if (q.keys && (!Array.isArray(q.keys) || q.keys.length !== q.choices.length)) return "選択肢の記号（keys）の数が、選択肢の数と合っていません。";
   if (!(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.choices.length)) return "正解が選択肢のどれかになっていません。";
   return null;
+}
+
+// 読み込み確認用：選択・記述の問題の正解を表示する
+function previewAnswerHtml(q) {
+  if (qType(q) === "text") return `<div class="rc correct">正解：${esc(q.prefix || "")}${esc(q.answer)}${esc(q.suffix || "")}</div>`;
+  return q.choices.map((c, k) => `<div class="rc ${k === q.answer ? "correct" : ""}"><b>${keyOf(q, k)}</b>　${esc(c)}${k === q.answer ? "<b>　← 正解</b>" : ""}</div>`).join("");
 }
 
 // ビジネス文書実務検定 速度部門の合格基準（純字数。検定規則 第7条）
@@ -1711,7 +1760,8 @@ function renderPreview() {
       ${questions.length ? `<details class="ritem pvq"><summary><span class="sum">読み込んだ問題と正解を確認する（先頭の3問）</span></summary><div class="body">
         ${questions.slice(0, 3).map((q, i) => `<div class="pvone"><b>問${i + 1}</b>（${TYPE_LABEL[qType(q)]}${q.points ? "・" + q.points + "点" : ""}）
           ${q.q ? questionBody(Object.assign({ no: i + 1 }, q)) : ""}
-          ${answerReviewHtml(q, correct(q), Object.assign({ ok: true }, gradeQuestion(q, correct(q)))).replace(/<div class="jrev"><div class="jttl o">あなたの解答<\/div>[\s\S]*?<\/table><\/div>/, "")}
+          ${["choice", "text"].includes(qType(q)) ? previewAnswerHtml(q)
+            : answerReviewHtml(q, correct(q), Object.assign({ ok: true }, gradeQuestion(q, correct(q)))).replace(/<div class="jrev"><div class="jttl o">あなたの解答<\/div>[\s\S]*?<\/table><\/div>/, "")}
           ${q.exp ? `<div class="exp"><b>解説</b><br>${esc(q.exp)}</div>` : ""}</div>`).join("")}
       </div></details>` : ""}`;
     document.getElementById("iSave").disabled = !ok;
@@ -1725,7 +1775,7 @@ function renderPreview() {
     </div>
     ${questions.length ? `<details class="ritem pvq"><summary><span class="sum">読み込んだ問題を確認する（先頭の3問）</span></summary><div class="body">
       ${questions.slice(0, 3).map((q, i) => `<div class="pvone"><b>問${i + 1}</b>${questionBody(Object.assign({ no: i + 1 }, q))}
-        ${q.choices.map((c, k) => `<div class="rc ${k === q.answer ? "correct" : ""}"><b>${KANA[k]}</b>　${esc(c)}${k === q.answer ? "<b>　← 正解</b>" : ""}</div>`).join("")}
+        ${q.choices.map((c, k) => `<div class="rc ${k === q.answer ? "correct" : ""}"><b>${keyOf(q, k)}</b>　${esc(c)}${k === q.answer ? "<b>　← 正解</b>" : ""}</div>`).join("")}
         ${q.exp ? `<div class="exp"><b>解説</b><br>${esc(q.exp)}</div>` : ""}</div>`).join("")}
     </div></details>` : ""}`;
   document.getElementById("iSave").disabled = !ok;
@@ -2227,6 +2277,310 @@ async function saveBokiPast() {
     });
     delete setCache[id];
     alert(`保存しました（第${round}回・仕訳${questions.length}問）。学習者がログインすると、この問題を選べるようになります。`);
+    showImport(true);
+  } catch (ex) {
+    alert("保存できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で保存する";
+  }
+}
+
+// ---------- 管理者：全商の過去問（商業経済検定）から読み込む ----------
+// [回, PDFが置かれている年のフォルダ]（全商「過去問題」ページの公開分。第25回は2010年度）
+const ECO_PAST = [[40, 2026], [39, 2025], [38, 2024], [37, 2023], [36, 2022], [35, 2021], [34, 2020], [33, 2019], [32, 2018],
+  [31, 2017], [30, 2016], [29, 2015], [28, 2014], [27, 2013], [26, 2012], [25, 2010], [24, 2009], [23, 2008], [22, 2007], [21, 2006]];
+const ECO_SUBJECTS = [
+  { file: "business", name: "ビジネス基礎", unit: "shokei_kiso" },
+  { file: "marketing", name: "マーケティング", unit: "shokei_mkt" },
+  { file: "shouhin", name: "商品開発と流通", unit: "shokei_kaihatsu" },
+  { file: "businesshouki", name: "ビジネス法規", unit: "shokei_hoki" },
+  { file: "businessmane", name: "ビジネス・マネジメント", unit: "shokei_mgmt" }];
+let ecoImport = null;   // 読み取った過去問 { round, subject, questions:[…] }
+
+function ecoPastUrl() {
+  const round = +document.getElementById("eRound").value, f = document.getElementById("eSubj").value;
+  return `https://zensho.or.jp/puf/download/exam/pastexam/${ECO_PAST.find(([r]) => r === round)[1]}/eco_${round}_${f}.pdf`;
+}
+
+// PDFを読み、問題ページの行・下線の引かれた文字・模範解答と解答用紙の文字（位置つき）を取り出す
+async function ecoReadPdf(file) {
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + "/cmaps/", cMapPacked: true }).promise;
+  const lines = [], underlines = [];
+  let ansItems = null, sheetItems = [];
+  for (let pn = 1; pn <= doc.numPages; pn++) {
+    const page = await doc.getPage(pn);
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(i => i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width, s: i.str.replace(/[\u0000-\u001f]/g, "") }));
+    const all = items.map(i => i.s).join("").replace(/\s/g, "");
+    if (/模範解答/.test(all)) { ansItems = items; continue; }
+    if (/解答用紙/.test(all)) { sheetItems = items; continue; }
+    // 行にまとめる
+    const rows = [];
+    items.forEach(it => { let r = rows.find(r => Math.abs(r.y - it.y) < 3); if (!r) rows.push(r = { y: it.y, items: [] }); r.items.push(it); });
+    rows.sort((a, b) => b.y - a.y).forEach(r => lines.push(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(" ").trim()));
+    lines.push("（改ページ）");
+    // 下線：細い横線のすぐ上にある文字を取り出す
+    const ops = await page.getOperatorList(), O = lib.OPS;
+    let ctm = [1, 0, 0, 1, 0, 0]; const stack = [];
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      const fn = ops.fnArray[i], args = ops.argsArray[i];
+      if (fn === O.save) stack.push(ctm.slice());
+      else if (fn === O.restore) ctm = stack.pop() || ctm;
+      else if (fn === O.transform) { const [a, b, c, d, e, f] = args, m = ctm; ctm = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]]; }
+      else if (fn === O.constructPath && args[2]) {
+        const [x0, y0, x1, y1] = args[2], p = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+        const [ax, ay] = p(x0, y0), [bx, by] = p(x1, y1);
+        if (Math.abs(bx - ax) > 15 && Math.abs(by - ay) < 1.5) {
+          const sx0 = Math.min(ax, bx), sx1 = Math.max(ax, bx), sy = (ay + by) / 2;
+          const near = items.filter(it => it.y > sy && it.y - sy < 6 && it.x < sx1 && it.x + it.w > sx0);
+          const txt = near.map(it => { const cw = it.w / it.s.length; return it.s.slice(Math.max(0, Math.round((sx0 - it.x) / cw)), Math.min(it.s.length, Math.round((sx1 - it.x) / cw))); }).join("").replace(/\s/g, "");
+          // そのページの行のあとに「［下線］…」として入れておき、同じページの問題にだけ使う
+          if (txt.length >= 2) lines.splice(lines.length - 1, 0, "［下線］" + txt);
+        }
+      }
+    }
+  }
+  return { lines, underlines, ansItems, sheetItems };
+}
+
+// 問題の行を、大問ごと・種類ごとに分ける
+function ecoParseQuestions(rawLines) {
+  // ページごとの下線の文字（「［下線］…」の行）を、そのページの行に結びつける
+  const lines = [], lineUl = [];
+  let page = [], cur = [];
+  rawLines.forEach(l => {
+    if (l === "（改ページ）") { page.forEach(x => lineUl.push(cur)); page = []; cur = []; return; }
+    if (l.startsWith("［下線］")) { cur.push(l.slice(4)); return; }
+    page.push(l);
+  });
+  page.forEach(() => lineUl.push(cur));
+  let li = 0;
+  rawLines.forEach(l => { if (l === "（改ページ）" || l.startsWith("［下線］")) return; lines.push({ t: l.trim(), ul: lineUl[li++] }); });
+  const kept = lines.filter(l => l.t && !/^─\s*\d+\s*─$|次のページにあります/.test(l.t));
+  const ulOf = kept.map(l => l.ul);
+  const starts = [];
+  kept.forEach((l, i) => { if (/^(\d{1,2}\s*)?次の(⑴|文章|一連)/.test(l.t)) starts.push(i); });
+  const opts = s => {   // 「ア．〇〇 イ．〇〇 …」を記号と文に分ける
+    const out = [], re = /([ア-オ])\s*．/g; let m, last = null;
+    while ((m = re.exec(s))) { if (last) last.t = s.slice(last.end, m.index); last = { k: m[1], end: re.lastIndex }; out.push(last); }
+    if (last) last.t = s.slice(last.end);
+    return out.map(o => ({ k: o.k, t: tidyJa(o.t || "") })).filter(o => o.t);
+  };
+  const splitItems = body => {   // ⑴〜⑽ で始まる項目に分ける
+    const items = [];
+    body.forEach(l => { const m = l.match(/^([⑴-⑽])\s*(.*)$/); if (m) items.push({ label: m[1], text: m[2] }); else if (items.length) items[items.length - 1].text += l; });
+    return items.map(it => ({ label: it.label, text: tidyJa(it.text) }));
+  };
+  let underlines = [];
+  const mark = t => {   // 下線の文字を［ ］で囲む（その大問と同じページの下線だけを使う）
+    for (const u of underlines) {
+      // 金額の下線は、文字の幅の違いで一部しか取れないことがあるので、金額全体を囲む
+      if (/^[\d,，]+$/.test(u)) { const m = t.match(new RegExp("[￥¥$＄]?[0-9０-９,，]*" + u.replace(/[,，]/g, "[,，]") + "[0-9０-９,，]*")); if (m) return t.replace(m[0], `［${m[0]}］`); continue; }
+      if (t.includes(u)) return t.replace(u, `［${u}］`);
+    }
+    return t;
+  };
+  return starts.map((s, bi) => {
+    const end = starts[bi + 1] ?? kept.length;
+    const block = kept.slice(s, end).map(l => l.t);
+    underlines = [...new Set(ulOf.slice(s, end).flat())];
+    let k = 1, instr = block[0];
+    while (k < block.length && k < 3 && !/(なさい|とします)。\s*$/.test(instr)) instr += block[k++];
+    instr = tidyJa(instr.replace(/^\d{1,2}\s*/, ""));
+    const rest = block.slice(k);
+    const no = bi + 1;
+    if (/問いに答え/.test(instr)) {
+      // 文章題：本文 → 問1 … の順。本文が途中で〔Ⅱ〕のように続くこともある
+      const qs = []; let passage = [], cur = null, mode = "passage";
+      const keep = (arr, l) => l.length >= 12 || (arr.length && arr[arr.length - 1].length >= 38);
+      rest.forEach(l => {
+        const qm = l.match(/^問\s*([0-9０-９]+)\s*．?\s*(.*)$/);
+        if (qm) { cur = { label: "問" + qm[1].normalize("NFKC"), text: qm[2], optLines: [], passage: passage.join("") }; qs.push(cur); mode = "q"; return; }
+        if (cur && /^[ア-オ]\s*．/.test(l)) { cur.optLines.push(l); mode = "opt"; return; }
+        if (mode === "q" && cur.text.length >= 38 && !/^[ア-オ]\s*．/.test(l)) { cur.text += l; return; }
+        if (mode === "opt" && cur.optLines.length && cur.optLines[cur.optLines.length - 1].length >= 38) { cur.optLines[cur.optLines.length - 1] += l; return; }
+        // それ以外は本文（次の問いの前に新しい本文が始まった場合）
+        if (mode !== "passage") { passage = []; mode = "passage"; }
+        if (keep(passage, l)) passage.push(l);
+      });
+      return { no, type: "read", instr, items: qs.map(q => ({ label: q.label, text: tidyJa(q.text), options: opts(q.optLines.join(" ")), passage: tidyJa(q.passage) })) };
+    }
+    const gi = rest.findIndex(l => /^【解答群】/.test(l));
+    const options = gi >= 0 ? opts(rest.slice(gi + 1).join(" ").replace(/^【解答群】/, "")) : [];
+    const body = gi >= 0 ? rest.slice(0, gi) : rest;
+    if (/Ａを/.test(instr) && /Ｂを/.test(instr)) {
+      const ci = body.findIndex(l => /^【条件】/.test(l));
+      const cond = ci >= 0 ? tidyJa(body[ci].replace(/^【条件】/, "")) : "";
+      return { no, type: "ab", instr, cond, items: splitItems(body.slice(ci + 1)) };
+    }
+    if (/○を記入/.test(instr)) return { no, type: "maru", instr, options, items: splitItems(body).map(it => ({ label: it.label, text: mark(it.text) })) };
+    if (body.some(l => /^[⑴-⑽]/.test(l))) return { no, type: "group", instr, options, items: splitItems(body) };
+    // 文章の空欄（⑴〜⑸）に当てはまるものを選ぶ
+    const passage = tidyJa(body.join(""));
+    const labels = [...new Set(passage.match(/[⑴-⑽]/g) || [])];
+    return { no, type: "blank", instr, options, passage, items: labels.map(lb => ({ label: lb, text: "" })) };
+  });
+}
+
+// 模範解答のページから、大問ごとの正解を取り出す
+function ecoParseAnswers(ansItems, sheetItems) {
+  if (!ansItems) return {};
+  const printed = ansItems.filter(a => sheetItems.some(s => s.s.trim() === a.s.trim() && Math.abs(s.x - a.x) < 3 && Math.abs(s.y - a.y) < 3));
+  const isLabel = s => /^[⑴-⑽]$|^問\s*[0-9０-９]+$/.test(s.trim());
+  const labels = ansItems.filter(a => isLabel(a.s));
+  const rows = [];
+  labels.forEach(l => { let r = rows.find(r => Math.abs(r.y - l.y) < 3); if (!r) rows.push(r = { y: l.y, labels: [] }); r.labels.push(l); });
+  const result = {};
+  // 右端の得点欄（「得点」の文字より右）は使わない
+  const scoreX = Math.min(...ansItems.filter(a => /^得/.test(a.s.trim())).map(a => a.x), Infinity);
+  rows.forEach(r => {
+    r.labels.sort((a, b) => a.x - b.x);
+    const maxX = Math.max(...r.labels.map(l => l.x + l.w));
+    const band = a => a.y < r.y - 6 && a.y > r.y - 45;
+    const nums = ansItems.filter(a => band(a) && /^\d{1,2}$/.test(a.s.trim()) && a.x < maxX && a.y > r.y - 28).sort((a, b) => a.x - b.x);
+    // 解答用紙に印刷されている文字（「量」など）も位置の計算には入れ、答えの文字からは除く
+    const cands = ansItems.filter(a => band(a) && a.y <= r.y - 18 && a.x < scoreX - 5 && !nums.includes(a) && !isLabel(a.s));
+    nums.forEach((n, ni) => {
+      const xEnd = nums[ni + 1] ? nums[ni + 1].x : Infinity;
+      const labs = r.labels.filter(l => l.x > n.x && l.x < xEnd);
+      const its = cands.filter(a => a.x > n.x && a.x < xEnd).sort((a, b) => a.x - b.x);
+      const L = labs.length, N = its.length;
+      if (!L) return;
+      // 答えの文字を、問題の数のまとまりに分ける（まとまりの中心が問題の記号の中心に近くなるように）
+      const center = (a, b) => (its[a].x + its[b - 1].x + its[b - 1].w) / 2;
+      const lc = labs.map(l => l.x + l.w / 2);
+      const dp = Array.from({ length: L + 1 }, () => Array(N + 1).fill(Infinity)), from = Array.from({ length: L + 1 }, () => Array(N + 1).fill(-1));
+      dp[0][0] = 0;
+      for (let j = 1; j <= L; j++) for (let i = j; i <= N; i++) for (let a = j - 1; a < i; a++) {
+        const c = dp[j - 1][a] + Math.abs(center(a, i) - lc[j - 1]);
+        if (c < dp[j][i]) { dp[j][i] = c; from[j][i] = a; }
+      }
+      const groups = [];
+      if (N >= L) { let i = N; for (let j = L; j >= 1; j--) { const a = from[j][i]; groups[j - 1] = its.slice(a, i); i = a; } }
+      else labs.forEach((l, j) => groups[j] = its.filter(a => Math.abs(a.x + a.w / 2 - lc[j]) < 15));
+      const join = g => (g || []).map(a => a.s).join("").replace(/\s/g, "");
+      result[n.s.trim()] = labs.map((l, j) => ({
+        ans: join((groups[j] || []).filter(a => !printed.includes(a))),
+        suffix: join((groups[j] || []).filter(a => printed.includes(a)))   // 解答用紙に印刷されている文字（「量」など）
+      }));
+    });
+  });
+  return result;
+}
+
+// 大問と正解から、アプリの問題の形にする
+function ecoBuildQuestions(blocks, answers) {
+  const out = [];
+  blocks.forEach(b => {
+    const ans = answers[String(b.no)] || [];
+    b.items.forEach((it, k) => {
+      const a = (ans[k] || {}).ans || "", suffix = (ans[k] || {}).suffix || "";
+      const head = `【第${b.no}問 ${it.label}】`;
+      const choiceOf = (keys, choices) => ({ keys, choices, answer: keys.indexOf(a.normalize("NFKC") === a ? a : a) });
+      let q;
+      if (b.type === "group" || b.type === "blank") {
+        const keys = b.options.map(o => o.k);
+        q = Object.assign({ q: head + (b.type === "blank" ? `文章中の ${it.label} に当てはまるものを解答群から選びなさい。` : `${b.instr}\n${it.text}`) },
+          b.type === "blank" ? { box: b.passage } : {}, choiceOf(keys, b.options.map(o => o.t)));
+      } else if (b.type === "maru") {
+        const keys = ["○", ...b.options.map(o => o.k)];
+        q = Object.assign({ q: head + `下線部（［ ］の部分）が正しいときは○を，誤っているときは解答群から正しいものを選びなさい。\n${it.text}` },
+          choiceOf(keys, ["正しい", ...b.options.map(o => o.t)]));
+      } else if (b.type === "ab") {
+        const keys = ["A", "B"], aa = a.normalize("NFKC").toUpperCase();
+        q = { q: head + `条件に当てはまるものにはＡを，それ以外にはＢを選びなさい。\n【条件】${b.cond}\n${it.text}`, keys, choices: ["条件に当てはまる", "当てはまらない"], answer: keys.indexOf(aa) };
+      } else if (it.options.length) {
+        const keys = it.options.map(o => o.k);
+        q = Object.assign({ q: head + it.text }, it.passage ? { box: it.passage } : {}, choiceOf(keys, it.options.map(o => o.t)));
+      } else {
+        q = Object.assign({ type: "text", q: head + it.text, answer: a }, it.passage ? { box: it.passage } : {}, suffix ? { suffix } : {});
+      }
+      out.push(q);
+    });
+  });
+  return out;
+}
+
+async function readEcoPdf(file) {
+  const box = document.getElementById("ePreview");
+  const m = file.name.match(/eco_(\d+)_(\w+)\.pdf/);
+  const round = m ? +m[1] : +document.getElementById("eRound").value;
+  const subject = ECO_SUBJECTS.find(s => s.file === (m ? m[2] : document.getElementById("eSubj").value)) || ECO_SUBJECTS[0];
+  box.innerHTML = `<p class="muted">PDFを読み取っています…</p>`;
+  try {
+    const r = await ecoReadPdf(file);
+    const blocks = ecoParseQuestions(r.lines, r.underlines);
+    if (!blocks.length) throw new Error("問題が見つかりませんでした。商業経済検定の過去問PDFを選んでください。");
+    const answers = ecoParseAnswers(r.ansItems, r.sheetItems);
+    ecoImport = { round, subject, questions: ecoBuildQuestions(blocks, answers), blocks: blocks.length, hasAnswers: !!r.ansItems };
+    renderEcoPreview();
+  } catch (ex) {
+    ecoImport = null;
+    box.innerHTML = `<div class="pv ng">読み取れませんでした。（${esc(ex.message || ex)}）</div>`;
+  }
+}
+
+function renderEcoPreview() {
+  const { round, subject, questions, blocks, hasAnswers } = ecoImport;
+  const unit = unitById(subject.unit);
+  const missing = questions.filter(q => qType(q) === "text" ? !q.answer : q.answer < 0).length;
+  document.getElementById("ePreview").innerHTML = `
+    <div class="pv ${missing ? "ng" : "ok"}">第${round}回 ${esc(subject.name)}：大問 ${blocks}題・${questions.length}問を読み取りました。
+      ${hasAnswers ? (missing ? `正解を読み取れなかった問題が ${missing}問 あります（赤い枠）。PDFを見て選んでください。` : "すべての問題に正解が入りました。")
+        : "模範解答のページが見つからないため、正解を選んでください。"}
+      問題文の［ ］は、問題PDFで下線が引かれている部分です。</div>
+    <div class="form" style="margin-top:12px">
+      <label>保存先<input value="${esc(unit.name)}" disabled></label>
+      <label>問題の名前<input id="eName" value="第${round}回"></label>
+      <label>制限時間（分）<input id="eTime" type="number" min="1" value="${unit.time || 50}"></label>
+      <label>合格点<input id="ePass" type="number" min="0" max="100" value="70"></label>
+    </div>
+    ${questions.map((q, i) => {
+      const text = qType(q) === "text";
+      const bad = text ? !q.answer : q.answer < 0;
+      return `<div class="bitem ${bad ? "bad" : "filled"}">
+        <label class="bcheck"><input type="checkbox" class="eUse" data-i="${i}" checked> ${esc(q.q.match(/^【[^】]+】/)?.[0] || "問" + (i + 1))}（${text ? "記述" : "選択"}）</label>
+        <textarea class="ptext eText" data-i="${i}" style="min-height:70px">${esc(q.q.replace(/^【[^】]+】/, ""))}</textarea>
+        ${q.box ? `<details style="margin-top:4px"><summary class="muted" style="font-size:13px">本文・資料を見る</summary><div class="box">${esc(q.box)}</div></details>` : ""}
+        ${text ? `<label class="muted" style="display:block;font-size:13px;margin-top:6px">正解（記述）${q.suffix ? `　※解答欄のあとに「${esc(q.suffix)}」が印刷されています` : ""}</label>
+            <input class="ans eAns" data-i="${i}" value="${esc(q.answer || "")}" style="max-width:360px">`
+          : `<div style="margin-top:6px">${q.choices.map((c, k) => `<label class="eopt"><input type="radio" name="eAns${i}" value="${k}" ${k === q.answer ? "checked" : ""}> <b>${esc(keyOf(q, k))}</b>　${esc(c)}</label>`).join("")}</div>`}
+      </div>`;
+    }).join("")}
+    <div style="margin-top:12px"><button class="btn primary" id="eSave">この内容で保存する</button></div>`;
+  document.getElementById("eSave").onclick = saveEcoPast;
+}
+
+async function saveEcoPast() {
+  const { subject, questions } = ecoImport;
+  const unitId = subject.unit;
+  const levelName = document.getElementById("eName").value.trim();
+  const time = parseInt(document.getElementById("eTime").value, 10), pass = parseInt(document.getElementById("ePass").value, 10);
+  if (!levelName || !(time > 0) || !(pass >= 0 && pass <= 100)) { alert("問題の名前・制限時間・合格点を正しく入力してください。"); return; }
+  const out = [], errors = [];
+  questions.forEach((q0, i) => {
+    if (!document.querySelector(`.eUse[data-i="${i}"]`).checked) return;
+    const q = JSON.parse(JSON.stringify(q0));
+    q.q = (q0.q.match(/^【[^】]+】/)?.[0] || "") + document.querySelector(`.eText[data-i="${i}"]`).value.trim();
+    if (qType(q) === "text") q.answer = document.querySelector(`.eAns[data-i="${i}"]`).value.trim();
+    else { const r = document.querySelector(`input[name="eAns${i}"]:checked`); q.answer = r ? +r.value : -1; }
+    const msg = checkQuestion(q);
+    if (msg) errors.push(`${q.q.match(/^【[^】]+】/)?.[0] || "問" + (i + 1)}：${msg}`); else out.push(q);
+  });
+  if (errors.length) { alert("正解の入力を確認してください。\n\n" + errors.slice(0, 15).join("\n")); return; }
+  if (!out.length) { alert("読み込む問題がありません。"); return; }
+  const same = qsets.find(s => s.exam_id === unitId && s.level_name === levelName);
+  if (!confirm((same ? `「${unitName(unitId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定・級（部門）：${unitName(unitId)}\n問題の名前：${levelName}\n問題数：${out.length}問\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`)) return;
+  const btn = document.getElementById("eSave");
+  btn.disabled = true; btn.textContent = "保存しています…";
+  try {
+    const id = await rpc("zensho_admin_save_set", {
+      p_id: user.id, p_pw: user.pw, p_exam_id: unitId, p_level_name: levelName,
+      p_question_count: out.length, p_time_limit: time, p_pass_score: pass, p_questions: out
+    });
+    delete setCache[id];
+    alert(`保存しました（${out.length}問）。学習者がログインすると、この問題を選べるようになります。`);
     showImport(true);
   } catch (ex) {
     alert("保存できませんでした。（" + (ex.message || ex) + "）");

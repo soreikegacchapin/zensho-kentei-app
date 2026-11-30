@@ -55,12 +55,13 @@ window.EXAMS = [
     { id: "joho_soft", name: "ソフトウェア活用" },
     { id: "joho_net",  name: "ネットワーク" }
   ] },
+  // 商業経済：制限時間はビジネス基礎（3級・CBT）40分、そのほかの科目50分（施行細則 第3条）
   { id: "shokei", name: "商業経済検定", levels: [
-    { id: "shokei_kiso",   name: "ビジネス基礎（3級）", cbt: true },
-    { id: "shokei_mkt",    name: "マーケティング" },
-    { id: "shokei_kaihatsu", name: "商品開発と流通" },
-    { id: "shokei_hoki",   name: "ビジネス法規" },
-    { id: "shokei_mgmt",   name: "ビジネスマネジメント" }
+    { id: "shokei_kiso",   name: "ビジネス基礎（3級）", cbt: true, time: 40 },
+    { id: "shokei_mkt",    name: "マーケティング", time: 50 },
+    { id: "shokei_kaihatsu", name: "商品開発と流通", time: 50 },
+    { id: "shokei_hoki",   name: "ビジネス法規", time: 50 },
+    { id: "shokei_mgmt",   name: "ビジネスマネジメント", time: 50 }
   ] },
   { id: "zaimu_bunseki", name: "財務諸表分析", levels: [] },
   { id: "zaimu_kaikei",  name: "財務会計",     levels: [] },
