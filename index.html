@@ -138,6 +138,7 @@
   .mark.p { background: var(--warn); }
   .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
   .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
+  .bitem.filled { border-color: #9dd3b4; background: #f5fbf7; }
   .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: rgba(15, 23, 42, .35); z-index: 5; }
   .countdown span { width: 160px; height: 160px; border-radius: 50%; background: var(--card); color: var(--primary);
@@ -1461,12 +1462,12 @@ async function showImport(reload) {
     </div>
     <div class="card">
       <h2>全商の過去問から読み込む（簿記実務検定 仕訳問題）</h2>
-      <p class="muted" style="margin-top:0">問題PDFから仕訳の問題文と勘定科目を自動で読み取ります。正解は解答PDFを見ながら入力してください
-        （解答PDFは文字の並びが複雑なため、自動では読み取りません）。</p>
+      <p class="muted" style="margin-top:0">問題PDFから仕訳の問題文と勘定科目を、解答PDFから正解を自動で読み取ります。保存する前に、内容を確認してください。</p>
       <ol class="steps">
         <li>回と級を選び、「問題PDFを開く」「解答PDFを開く」で、PDFをパソコンに保存します。</li>
         <li>「保存した問題PDFを選ぶ」で問題PDFを選ぶと、仕訳の問題が一覧になります。</li>
-        <li>解答PDFを見ながら、各問題の正解（勘定科目と金額）を入力し、「保存する」を押します。</li>
+        <li>続けて「保存した解答PDFを選ぶ」で解答PDFを選ぶと、各問題に正解（勘定科目と金額）が入ります。</li>
+        <li>問題文と正解を確認し、違っていれば直して、「保存する」を押します。</li>
       </ol>
       <div class="form">
         <label>回<select id="bRound">${BOKI_PAST.map(([r]) => `<option value="${r}">第${r}回</option>`).join("")}</select></label>
@@ -2061,7 +2062,9 @@ function renderBokiPreview() {
   const extra = [...new Set(items.flatMap(it => it.accounts))].filter(a => !known.includes(a));
   document.getElementById("bPreview").innerHTML = `
     <div class="pv ok">第${round}回 ${esc(unit.level.name)}の問題PDFから、仕訳の問題を ${items.length}問 読み取りました。
-      解答PDFを見ながら、正解を入力してください。読み込まない問題は、左上のチェックを外してください。</div>
+      続けて「保存した解答PDFを選ぶ」を押すと、正解が自動で入ります。読み込まない問題は、左上のチェックを外してください。</div>
+    <p style="margin:10px 0 0"><label class="btn primary filebtn">保存した解答PDFを選ぶ<input id="bAnsFile" type="file" accept=".pdf,application/pdf"></label></p>
+    <div id="bAnsStatus"></div>
     <div class="form" style="margin-top:12px">
       <label>保存先<input value="${esc(unit.name)}" disabled></label>
       <label>問題の名前<input id="bName" value="第${round}回 仕訳"></label>
@@ -2085,7 +2088,112 @@ function renderBokiPreview() {
     <datalist id="bAcctList">${[...known, ...extra].map(a => `<option value="${esc(a)}">`).join("")}</datalist>
     <div style="margin-top:12px"><button class="btn primary" id="bSave">この内容で保存する</button></div>`;
   document.querySelectorAll("#bPreview .amt").forEach(el => el.addEventListener("blur", () => { const v = parseAmount(el.value); if (v !== null) el.value = fmtAmount(v); }));
+  document.getElementById("bAnsFile").onchange = e => { if (e.target.files[0]) readBokiAnswerPdf(e.target.files[0]); e.target.value = ""; };
   document.getElementById("bSave").onclick = saveBokiPast;
+}
+
+// ---- 解答PDFから仕訳の正解を読み取る ----
+// 解答PDFの表は文字が縦向きに並んでいる（ページによって上から下・下から上）。
+// 同じ列の文字を読む向きに並べると「勘定科目 金額 勘定科目 金額」の1行になるので、
+// 見出し「借方」「貸方」の位置で借方・貸方を分け、行の記号（ａ・ｂ・…）ごとにまとめる。
+const BOKI_ANSWER_PAGE = { "2": /２級解答/, "3": /３級解答/, "1_acc": /１級会解答/, "1_cos": /１級原解答/ };
+
+async function pdfPageItems(file) {
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + "/cmaps/", cMapPacked: true }).promise;
+  const pages = [];
+  for (let pn = 1; pn <= doc.numPages; pn++) {
+    const tc = await (await doc.getPage(pn)).getTextContent();
+    pages.push(tc.items.filter(i => i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], b: i.transform[1], s: i.str })));
+  }
+  return pages;
+}
+
+function extractJournalAnswers(pages, gradeRe) {
+  // その級の解答のページだけを使う（見分けられなければ全ページ）
+  let use = pages.filter(items => items.some(i => gradeRe.test(i.s.replace(/\s/g, ""))));
+  if (!use.length) use = pages;
+  const rows = [];
+  for (const items of use) {
+    // 文字の進む向き：b<0 は上から下、b>0 は下から上。t＝読む向きの位置、v＝行が進む向きの位置
+    const dir = items.filter(i => i.b < 0).length >= items.filter(i => i.b > 0).length ? -1 : 1;
+    const T = i => dir < 0 ? -i.y : i.y, V = i => dir < 0 ? -i.x : i.x;
+    const sameCol = (a, b) => Math.abs(a.x - b.x) < 3;
+    // 見出し「借 方 貸 方」（同じ列に、借→方→貸→方 の順に並ぶ）
+    const heads = [];
+    items.filter(i => i.s.trim() === "借").forEach(h => {
+      const col = items.filter(i => sameCol(i, h)).sort((a, b) => T(a) - T(b));
+      const after = col.slice(col.indexOf(h) + 1);
+      const hou1 = after.find(i => i.s.trim() === "方"), kashi = after.find(i => i.s.trim() === "貸");
+      const hou2 = kashi && col.slice(col.indexOf(kashi) + 1).find(i => i.s.trim() === "方");
+      if (!hou1 || !kashi || !hou2) return;
+      const cd = (T(h) + T(hou1)) / 2, cc = (T(kashi) + T(hou2)) / 2;
+      heads.push({ v: V(h), split: (cd + cc) / 2, t0: T(h) - 80, t1: cc + (cc - cd) });
+    });
+    heads.sort((a, b) => a.v - b.v);
+    const labels = items.filter(i => /^[ａ-ｚ]$/.test(i.s.trim())).map(i => ({ v: V(i), t: T(i), s: i.s.trim() }));
+    const cols = [];
+    items.forEach(i => { let c = cols.find(c => Math.abs(c.x - i.x) < 3); if (!c) cols.push(c = { x: i.x, items: [] }); c.items.push(i); });
+    heads.forEach(h => {
+      const next = heads.find(o => o.v > h.v && Math.abs(o.t0 - h.t0) < 100);   // 同じ高さにある次の表の見出し
+      const mine = labels.filter(l => l.v > h.v && l.v - h.v < 400 && Math.abs(l.t - h.t0) < 100 && (!next || l.v < next.v))
+        .sort((a, b) => a.v - b.v);
+      const byLabel = mine.map(l => ({ label: l.s, debit: [], credit: [] }));
+      cols.forEach(c => {
+        const v = dir < 0 ? -c.x : c.x;
+        if (v <= h.v) return;
+        const li = mine.map((l, k) => [l, k]).filter(([l]) => l.v <= v + 10).pop();
+        if (!li) return;
+        const seq = c.items.filter(i => T(i) >= h.t0 && T(i) <= h.t1).sort((a, b) => T(a) - T(b));
+        // 文字と数字に分けて「勘定科目 → 金額」の組にする
+        let acc = null, accT = 0, num = "";
+        const flush = () => {
+          if (acc && num) { const n = Number(num.replace(/,/g, "")); if (n > 0) (accT < h.split ? byLabel[li[1]].debit : byLabel[li[1]].credit).push({ a: acc, n }); }
+          acc = null; num = "";
+        };
+        seq.forEach(i => {
+          const s = i.s.replace(/\s/g, "");
+          if (/^[\d,]+$/.test(s)) { if (acc) num += s; return; }
+          if (num) flush();
+          const name = s.replace(/[^　-鿿＀-￯]/g, "").replace(/[（）ａ-ｚ]/g, "");   // 行の記号（ａなど）は除く
+          if (!name) return;
+          if (acc && !num) acc += name; else { acc = name; accT = T(i); }
+        });
+        flush();
+      });
+      const sum = a => a.reduce((t, x) => t + x.n, 0);
+      // 借方と貸方がそろい、合計が一致する行だけを仕訳の答えとする
+      byLabel.filter(r => r.debit.length && r.credit.length && sum(r.debit) === sum(r.credit)).forEach(r => rows.push(r));
+    });
+  }
+  return rows;
+}
+
+async function readBokiAnswerPdf(file) {
+  const st = document.getElementById("bAnsStatus");
+  st.innerHTML = `<p class="muted">解答PDFを読み取っています…</p>`;
+  try {
+    const rows = extractJournalAnswers(await pdfPageItems(file), BOKI_ANSWER_PAGE[bokiImport.grade] || /解答/);
+    const items = bokiImport.items;
+    if (!rows.length) throw new Error("仕訳の解答が見つかりませんでした。同じ回の解答PDFを選んでください。");
+    // 問題の順番どおりに当てはめる
+    const n = Math.min(rows.length, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const r = rows[i];
+      ["debit", "credit"].forEach(side => [0, 1, 2, 3].forEach(k => {
+        const x = r && r[side][k];
+        document.querySelector(`.bA[data-i="${i}"][data-k="${side}-${k}-a"]`).value = x ? x.a : "";
+        document.querySelector(`.bA[data-i="${i}"][data-k="${side}-${k}-n"]`).value = x ? fmtAmount(x.n) : "";
+      }));
+    }
+    document.querySelectorAll("#bPreview .bitem").forEach((el, i) => el.classList.toggle("filled", i < n));
+    const ok = rows.length === items.length;
+    st.innerHTML = `<div class="pv ${ok ? "ok" : "ng"}">解答PDFから、仕訳の正解を ${rows.length}問分 読み取りました。` +
+      (ok ? "問題の数と一致しています。各問題の正解が合っているか確認してから、保存してください。"
+          : `<br>問題の数（${items.length}問）と一致しません。正解がずれていないか確認し、必要なら直してください。`) + `</div>`;
+  } catch (ex) {
+    st.innerHTML = `<div class="pv ng">読み取れませんでした。（${esc(ex.message || ex)}）解答PDFを見ながら、正解を入力してください。</div>`;
+  }
 }
 
 async function saveBokiPast() {
