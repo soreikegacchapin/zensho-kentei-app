@@ -72,6 +72,52 @@
   .badge.cbt { background: #fff4e0; color: var(--warn); font-weight: bold; }
   .pick.rand { border-color: #9dbbf0; background: #f6f9ff; }
   .guide li { margin-bottom: 10px; }
+  .pick.typ { border-left: 4px solid var(--warn); }
+
+  /* 速度部門（左：問題、右：入力） */
+  .typing { position: fixed; top: 53px; left: 0; right: 0; bottom: 0; z-index: 4; background: var(--bg);
+    display: flex; flex-direction: column; padding: 12px 16px 16px; gap: 12px; }
+  .tbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; }
+  .tbar .ttl { font-weight: bold; margin-right: auto; }
+  .tbar .tstat { font-variant-numeric: tabular-nums; }
+  .tbar .timer { font-size: 20px; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--text); }
+  .tbar .timer.low { color: var(--ng); }
+  .tcols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tpane { display: flex; flex-direction: column; min-height: 0; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+  .tpane h3 { margin: 0 0 8px; font-size: 15px; color: var(--muted); }
+  .tprob { flex: 1; overflow: auto; font-family: "Yu Mincho", "Hiragino Mincho ProN", serif; font-size: 18px; line-height: 2.1;
+    user-select: none; -webkit-user-select: none; }
+  .tl { display: flex; gap: 12px; border-bottom: 1px dotted var(--line); }
+  .tl .tx { flex: none; width: 30em; white-space: pre; }
+  .tl .tc { flex: none; width: 3.5em; text-align: right; color: var(--muted); font-size: 13px; font-family: sans-serif; }
+  /* 入力欄は1行30字（全角）で折り返す */
+  .tinput { flex: 1; resize: none; font-family: "MS Mincho", "Yu Mincho", "Hiragino Mincho ProN", serif; font-size: 18px;
+    line-height: 2.1; padding: 4px 8px; width: calc(30em + 20px); max-width: 100%; box-sizing: border-box;
+    border: 2px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-all; line-break: anywhere; }
+  .tpane .tprob, .tpane .tinput { align-self: flex-start; }
+  .tprob { width: 100%; }
+  .tinput:focus { outline: none; border-color: var(--primary); }
+  .tinput:disabled { background: #f6f7f9; }
+  @media (max-width: 760px) { .tcols { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  .steps { margin: 0 0 8px; padding-left: 1.4em; font-size: 14px; }
+  .filebtn { position: relative; overflow: hidden; display: inline-block; }
+  .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .ptext { width: 100%; min-height: 220px; font-family: "MS Mincho", "Yu Mincho", serif; font-size: 16px; line-height: 1.9;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; }
+  .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(15, 23, 42, .35); z-index: 5; }
+  .countdown span { width: 160px; height: 160px; border-radius: 50%; background: var(--card); color: var(--primary);
+    display: flex; align-items: center; justify-content: center; font-size: 96px; font-weight: bold;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, .2); animation: cdpop .9s ease-out; }
+  @keyframes cdpop { from { transform: scale(1.4); opacity: .2; } to { transform: scale(1); opacity: 1; } }
+  .tres { width: auto; margin-top: 12px; }
+  .tres th, .tres td { padding: 6px 14px; }
+  .tdiff { font-size: 17px; line-height: 2; word-break: break-all; }
+  .e.sub { color: var(--ng); font-weight: bold; text-decoration: underline; }
+  .e.del { color: var(--ng); text-decoration: line-through; opacity: .7; }
+  .e.ins { background: #fff1b8; }
 
   /* 案内 */
   .notice { color: var(--ng); font-size: 14px; }
@@ -212,8 +258,15 @@ function setToLevel(s) {
   return {
     id: "q" + s.id, setId: s.id, name: s.level_name,
     questionCount: Math.min(s.question_count, s.total), total: s.total,
-    timeLimit: s.time_limit, passScore: s.pass_score
+    timeLimit: s.time_limit, passScore: s.pass_score,
+    typing: s.kind === "typing"   // 速度部門の入力問題（合格基準 passScore は純字数）
   };
+}
+// 点数の表示（速度部門は純字数）
+function scoreText(score, typing) { return typing ? score + "字" : score + "点"; }
+function isTypingLevel(examId, levelName) {
+  const s = qsets.find(x => x.exam_id === examId && x.level_name === levelName);
+  return !!(s && s.kind === "typing");
 }
 // 検定と級・部門名が同じ成績をまとめる（問題を読み込み直しても、前の成績を同じ級・部門として数える）
 function recordsOf(records, examId, levelName) {
@@ -250,17 +303,22 @@ function setHeader() {
 }
 function stopTimer() {
   if (session && session.timerId) { clearInterval(session.timerId); session.timerId = null; }
+  if (typing && typing.timerId) { clearInterval(typing.timerId); typing.timerId = null; }
+}
+// 4択の解答中、または速度部門の入力中か
+function inProgress() {
+  return (session && !session.finished) || (typing && typing.startAt && !typing.finished);
 }
 window.addEventListener("beforeunload", e => {
-  if (session && !session.finished) { e.preventDefault(); e.returnValue = ""; }
+  if (inProgress()) { e.preventDefault(); e.returnValue = ""; }
 });
 document.getElementById("btnLogout").onclick = () => {
-  if (session && !session.finished && !confirm("解答中の内容は記録されません。ログアウトしますか？")) return;
-  stopTimer(); session = null; user = null; myRecords = []; qsets = []; overview = null; showLogin();
+  if (inProgress() && !confirm("解答中の内容は記録されません。ログアウトしますか？")) return;
+  stopTimer(); session = null; typing = null; user = null; myRecords = []; qsets = []; overview = null; showLogin();
 };
 document.getElementById("btnMyRecords").onclick = () => {
-  if (session && !session.finished && !confirm("解答中の内容は記録されません。学習記録に移動しますか？")) return;
-  stopTimer(); session = null; showMyRecords();
+  if (inProgress() && !confirm("解答中の内容は記録されません。学習記録に移動しますか？")) return;
+  stopTimer(); session = null; typing = null; showMyRecords();
 };
 
 // ---------- ログイン ----------
@@ -373,17 +431,20 @@ function showLevels(exam) {
     </div>`;
   const grid = document.getElementById("levelGrid");
   const levels = readyLevels(unit);
-  // CBT方式の練習：読み込まれている問題を合わせて、問題番号ごとにどれか1つをランダムに出題する
-  if (levels.length >= 2) levels.unshift(randomLevel(unit, levels));
+  // CBT方式の練習：読み込まれている4択問題を合わせて、問題番号ごとにどれか1つをランダムに出題する
+  const choiceLevels = levels.filter(l => !l.typing);
+  if (choiceLevels.length >= 2) levels.unshift(randomLevel(unit, choiceLevels));
   levels.forEach(level => {
     const recs = recordsOf(myRecords, exam.id, level.name);
     const best = recs.length ? Math.max(...recs.map(h => h.score)) : null;
     const b = document.createElement("button");
-    b.className = "pick" + (level.random ? " rand" : "");
+    b.className = "pick" + (level.random ? " rand" : "") + (level.typing ? " typ" : "");
     b.innerHTML = `<span class="t">${esc(level.name)}</span>
-      ${level.random ? `<span class="s">${levels.length - 1}種類の問題から、問題番号ごとにランダムに出題します（本番のCBTと同じ出題のしかた）。</span>` : ""}
-      <span class="s">問題数：${level.questionCount}問　制限時間：${level.timeLimit}分</span>
-      <span class="s">実施回数：${recs.length}回${best !== null ? "　最高点：" + best + "点" : ""}</span>`;
+      ${level.random ? `<span class="s">${choiceLevels.length}種類の問題から、問題番号ごとにランダムに出題します（本番のCBTと同じ出題のしかた）。</span>` : ""}
+      ${level.typing
+        ? `<span class="s">速度部門（入力）　制限時間：${level.timeLimit}分　合格：純字数${level.passScore}字以上</span>`
+        : `<span class="s">問題数：${level.questionCount}問　制限時間：${level.timeLimit}分</span>`}
+      <span class="s">実施回数：${recs.length}回${best !== null ? "　最高：" + scoreText(best, level.typing) : ""}</span>`;
     b.onclick = () => showIntro(exam, level);
     grid.appendChild(b);
   });
@@ -392,6 +453,7 @@ function showLevels(exam) {
 
 // ---------- 試験の案内 ----------
 function showIntro(exam, level) {
+  if (level.typing) { showTypingIntro(exam, level); return; }
   app.innerHTML = `
     <div class="card intro">
       <h2>${esc(level.name)}（${esc(exam.name)}）のご案内</h2>
@@ -709,13 +771,261 @@ async function showMyRecords() {
       <h2>学習記録</h2>
       ${rows.length === 0 ? '<p class="muted">まだ記録がありません。</p>' : `
       <div class="tablewrap"><table>
-        <tr><th>実施日時</th><th>検定・級（部門）</th><th>問題</th><th>回数</th><th>点数</th><th>正解数</th></tr>
-        ${rows.map(r => `<tr><td>${fmtDate(r.h.date)}</td><td>${esc(r.exam)}</td><td>${esc(r.level)}</td>
-          <td class="num">${r.n}回目</td><td class="num">${r.h.score}点</td><td class="num">${r.h.correct}/${r.h.total}</td></tr>`).join("")}
+        <tr><th>実施日時</th><th>検定・級（部門）</th><th>問題</th><th>回数</th><th>点数・純字数</th><th>正解数・総字数</th></tr>
+        ${rows.map(r => { const typ = isTypingLevel(r.h.exam_id, r.h.level_name); return `<tr><td>${fmtDate(r.h.date)}</td><td>${esc(r.exam)}</td><td>${esc(r.level)}</td>
+          <td class="num">${r.n}回目</td><td class="num">${scoreText(r.h.score, typ)}</td>
+          <td class="num">${typ ? "総字数 " + r.h.total + "字" : r.h.correct + "/" + r.h.total}</td></tr>`; }).join("")}
       </table></div>`}
       <p style="margin:20px 0 0"><button class="btn" id="back">← 検定の選択に戻る</button></p>
     </div>`;
   document.getElementById("back").onclick = showExams;
+}
+
+// ---------- ビジネス文書実務検定 速度部門（入力） ----------
+// 左に問題文、右に入力欄。10分間で入力し、純字数（総字数 − エラー数）で判定する。
+// 字数は全商の問題用紙の字数表示と同じく、段落はじめの全角スペースと、段落の終わりの改行も1字と数える。
+// 問題文と比べて「違う字」「抜けた字」「余分な字」をそれぞれ1エラーとする（エラーの数え方はこのアプリ独自）。
+let typing = null;   // 実施中の入力 { exam, level, text, startAt, endAt, timerId, finished }
+const TYPING_COLS = 30;   // 1行の文字数（全商の書式設定：1行30字）
+
+// 問題文を段落の配列にする。全角スペースで始まる行を段落のはじめとし、それ以外の行は前の行に続ける
+function typingParagraphs(text) {
+  const paras = [];
+  text.replace(/\r/g, "").split("\n").forEach(line => {
+    if (!line.trim()) return;
+    if (line.startsWith("　") || paras.length === 0) paras.push(line.replace(/\s+$/, ""));
+    else paras[paras.length - 1] += line.replace(/^\s+|\s+$/g, "");
+  });
+  return paras;
+}
+// 採点で比べる問題文（段落を改行でつないだもの）
+function typingSource(text) { return typingParagraphs(text).join("\n"); }
+// 問題文を1行30字で折り返し、各行の右端に行末までの字数を付けて表示する
+function typingLinesHtml(text) {
+  const paras = typingParagraphs(text);
+  let acc = 0, html = "";
+  paras.forEach((p, pi) => {
+    const chars = Array.from(p);
+    for (let i = 0; i < chars.length; i += TYPING_COLS) {
+      const seg = chars.slice(i, i + TYPING_COLS);
+      const last = i + TYPING_COLS >= chars.length;
+      acc += seg.length + (last && pi < paras.length - 1 ? 1 : 0);   // 段落の終わりの改行も1字
+      html += `<div class="tl"><span class="tx">${esc(seg.join(""))}</span><span class="tc">${acc}</span></div>`;
+    }
+  });
+  return { html, total: acc };
+}
+// 入力字数（改行・全角スペースも数える。最後の余分な改行は数えない）
+function typedChars(typed) { return Array.from(typed.replace(/\r/g, "").replace(/\s+$/, "")); }
+
+function showTypingIntro(exam, level) {
+  app.innerHTML = `
+    <div class="card intro">
+      <h2>${esc(level.name)}（${esc(exam.name)}）のご案内</h2>
+      <p class="notice">※開始する前に、下の注意事項を必ず読んでください。</p>
+      <dl>
+        <dt>試験時間</dt><dd>${level.timeLimit}分</dd>
+        <dt>内容</dt><dd>速度部門（左の問題文を、右の入力欄に入力します）</dd>
+        <dt>合格基準</dt><dd>純字数 ${level.passScore}字以上</dd>
+      </dl>
+      <p style="margin:0">【注意事項】</p>
+      <ol>
+        <li>画面の左側に問題文、右側に入力欄が表示されます。</li>
+        <li>「開始」ボタンを押すと「3・2・1」とカウントダウンが表示され、そのあと時間の計測が始まります。問題文を、はじめから順に入力してください。</li>
+        <li>入力欄は1行30字です。段落のはじめは全角スペースで1字下げ、段落の終わりだけ改行（Enter）してください。
+          行の途中で改行する必要はありません（自動で折り返します）。</li>
+        <li>字数は問題用紙と同じく、段落はじめの全角スペースと段落の終わりの改行も1字と数えます。すべて全角文字で入力してください。</li>
+        <li>句点・読点の代わりにピリオド・コンマを使ってもかまいませんが、混ぜて使うとエラーになります。</li>
+        <li>コピー・貼り付けはできません。</li>
+        <li>入力が終わったら「終了」ボタンを押してください。試験時間が終わると、自動的に終了します。</li>
+        <li>終了後、総字数・エラー数・純字数（総字数 − エラー数）が表示され、記録されます。
+          問題文と違う字・抜けた字・余分な字は、それぞれ1エラーと数えます。</li>
+      </ol>
+      <div class="center" style="display:flex;gap:12px;justify-content:center">
+        <button class="btn" id="back">戻る</button>
+        <button class="btn primary" id="next" style="min-width:140px">問題を表示する</button>
+      </div>
+    </div>`;
+  document.getElementById("back").onclick = () => showLevels(exam);
+  document.getElementById("next").onclick = () => startTyping(exam, level);
+}
+
+async function startTyping(exam, level) {
+  loading("問題を読み込んでいます…");
+  let item;
+  try { item = (await loadSet(level.setId))[0]; } catch (ex) {
+    showError("問題を読み込めませんでした。（" + (ex.message || ex) + "）", () => startTyping(exam, level)); return;
+  }
+  typing = { exam, level, text: item.text, title: item.title || "", startAt: null, endAt: null, timerId: null, finished: false };
+  const lines = typingLinesHtml(item.text).html;
+  app.innerHTML = `
+    <div class="typing">
+      <div class="tbar">
+        <span class="ttl">${esc(level.name)}<span class="muted">　${esc(exam.name)}</span></span>
+        <span class="tstat">入力字数 <b id="tCount">0</b>字</span>
+        <span class="timer" id="tTimer">残り ${level.timeLimit}:00</span>
+        <button class="btn primary" id="tStart">開始</button>
+        <button class="btn" id="tEnd" disabled>終了</button>
+      </div>
+      <div class="tcols">
+        <section class="tpane">
+          <h3>問題${typing.title ? "　" + esc(typing.title) : ""}</h3>
+          <div class="tprob">${lines}</div>
+        </section>
+        <section class="tpane">
+          <h3>入力欄</h3>
+          <textarea id="tInput" class="tinput" disabled spellcheck="false" autocomplete="off"
+            placeholder="「開始」ボタンを押すと入力できます。"></textarea>
+        </section>
+      </div>
+    </div>`;
+  const ta = document.getElementById("tInput");
+  ["paste", "drop", "contextmenu"].forEach(ev => ta.addEventListener(ev, e => e.preventDefault()));
+  ta.addEventListener("input", () => {
+    document.getElementById("tCount").textContent = typedChars(ta.value).length;
+  });
+  // 「開始」を押すと3秒のカウントダウンのあと、入力欄が使えるようになり計測が始まる
+  document.getElementById("tStart").onclick = () => {
+    document.getElementById("tStart").disabled = true;
+    const cd = document.createElement("div");
+    cd.className = "countdown";
+    document.querySelector(".typing").appendChild(cd);
+    let n = 3;
+    const step = () => {
+      if (!document.body.contains(cd)) return;   // 途中で画面を離れたとき
+      if (n > 0) { cd.innerHTML = `<span>${n}</span>`; n--; setTimeout(step, 1000); return; }
+      cd.remove();
+      typing.startAt = Date.now();
+      typing.endAt = typing.startAt + level.timeLimit * 60 * 1000;
+      ta.disabled = false; ta.placeholder = ""; ta.focus();
+      document.getElementById("tEnd").disabled = false;
+      typing.timerId = setInterval(typingTick, 250);
+    };
+    step();
+  };
+  document.getElementById("tEnd").onclick = () => {
+    if (confirm("入力を終了して、結果を送信しますか？")) finishTyping();
+  };
+  window.scrollTo(0, 0);
+}
+
+function typingTick() {
+  const el = document.getElementById("tTimer");
+  if (!el) { clearInterval(typing.timerId); return; }
+  const left = Math.max(0, typing.endAt - Date.now());
+  const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+  el.textContent = `残り ${m}:${String(s).padStart(2, "0")}`;
+  el.classList.toggle("low", left < 60 * 1000);
+  if (left <= 0) {
+    alert("試験時間が終了しました。入力を終了します。");
+    finishTyping();
+  }
+}
+
+// 入力文と問題文を比べて、エラー数と、どこが違うか（表示用）を求める
+function scoreTyping(original, typed) {
+  const O = Array.from(typingSource(original));
+  let t = typedChars(typed).join("");
+  // 句点の代わりにピリオド、読点の代わりにコンマを使ってよい（混ぜて使った場合は置き換えず、エラーになる）
+  if (t.includes("．") && !t.includes("。")) t = t.replace(/．/g, "。");
+  if (t.includes("，") && !t.includes("、")) t = t.replace(/，/g, "、");
+  const T = Array.from(t);
+  const n = T.length, m = O.length, W = m + 1;
+  if (n === 0) return { total: 0, errors: 0, net: 0, ops: [] };
+  // 編集距離（入力文 と 問題文の先頭部分）。問題文の残り（まだ入力していない部分）はエラーにしない
+  const D = new Uint16Array((n + 1) * W);
+  for (let j = 0; j <= m; j++) D[j] = j;
+  for (let i = 1; i <= n; i++) {
+    D[i * W] = i;
+    for (let j = 1; j <= m; j++) {
+      const sub = D[(i - 1) * W + j - 1] + (T[i - 1] === O[j - 1] ? 0 : 1);
+      const ins = D[(i - 1) * W + j] + 1;   // 余分な字
+      const del = D[i * W + j - 1] + 1;     // 抜けた字
+      D[i * W + j] = Math.min(sub, ins, del);
+    }
+  }
+  let bestJ = 0;
+  for (let j = 1; j <= m; j++) if (D[n * W + j] < D[n * W + bestJ]) bestJ = j;
+  const errors = D[n * W + bestJ];
+  // どこが違うかをたどる
+  const ops = [];
+  let i = n, j = bestJ;
+  while (i > 0 || j > 0) {
+    const cur = D[i * W + j];
+    if (i > 0 && j > 0 && cur === D[(i - 1) * W + j - 1] + (T[i - 1] === O[j - 1] ? 0 : 1)) {
+      ops.push(T[i - 1] === O[j - 1] ? { t: "ok", c: O[j - 1] } : { t: "sub", o: O[j - 1], c: T[i - 1] }); i--; j--;
+    } else if (i > 0 && cur === D[(i - 1) * W + j] + 1) {
+      ops.push({ t: "ins", c: T[i - 1] }); i--;
+    } else {
+      ops.push({ t: "del", o: O[j - 1] }); j--;
+    }
+  }
+  ops.reverse();
+  return { total: n, errors, net: Math.max(0, n - errors), ops };
+}
+
+async function finishTyping() {
+  if (!typing || typing.finished) return;
+  typing.finished = true;
+  clearInterval(typing.timerId);
+  const typed = document.getElementById("tInput").value;
+  const r = scoreTyping(typing.text, typed);
+  const minutes = typing.startAt ? Math.max(1, Math.round((Date.now() - typing.startAt) / 60000)) : 0;
+  const { exam, level } = typing;
+  loading("結果を記録しています…");
+  const save = async () => {
+    try {
+      await rpc("zensho_save_result", {
+        p_id: user.id, p_pw: user.pw,
+        p_exam_id: exam.id, p_level_id: level.id, p_exam_name: exam.name, p_level_name: level.name,
+        p_score: r.net, p_correct: r.net, p_total: r.total, p_minutes: minutes, p_answers: { typed }
+      });
+      let count = null;
+      try { await refreshMyRecords(); count = recordsOf(myRecords, exam.id, level.name).length; } catch (e) { /* 結果表示は続ける */ }
+      showTypingResult(exam, level, r, count);
+    } catch (ex) {
+      showError("結果を記録できませんでした。（" + (ex.message || ex) + "）", save);
+    }
+  };
+  save();
+}
+
+function showTypingResult(exam, level, r, count) {
+  const passed = r.net >= level.passScore;
+  // 改行は「↵」、全角スペースは「□」で見えるようにする（正しい改行はそのまま改行して表示）
+  const vis = c => c === "\n" ? "↵" : c === "　" ? "□" : c === " " ? "␣" : esc(c);
+  const diff = r.ops.map(o =>
+    o.t === "ok" ? (o.c === "\n" ? "<br>" : esc(o.c))
+    : o.t === "sub" ? `<span class="e sub" title="正しくは「${vis(o.o)}」">${vis(o.c)}</span>`
+    : o.t === "ins" ? `<span class="e ins" title="余分な字">${vis(o.c)}</span>`
+    : `<span class="e del" title="抜けた字">${vis(o.o)}</span>`).join("");
+  app.innerHTML = `
+    <div class="card">
+      <p class="muted" style="margin:0">${esc(exam.name)}　${esc(level.name)}${count ? `（${count}回目）` : ""}</p>
+      <div class="score">
+        <span class="pt">純字数 ${r.net}字</span>
+        <span class="${passed ? "pass" : "fail"}">${passed ? "合格ライン到達！" : `合格ライン（${level.passScore}字）まであと${level.passScore - r.net}字`}</span>
+      </div>
+      <table class="tres">
+        <tr><th>総字数</th><td class="num">${r.total}字</td><th>エラー数</th><td class="num">${r.errors}</td><th>純字数</th><td class="num"><b>${r.net}字</b></td></tr>
+      </table>
+      <p class="muted" style="margin:8px 0 0">純字数 ＝ 総字数 − エラー数。この結果は学習記録に保存されました。</p>
+    </div>
+    <div class="card">
+      <h2>入力の見直し</h2>
+      <p class="muted" style="margin-top:0">
+        <span class="e sub">赤字</span>：問題文と違う字（マウスを重ねると正しい字が出ます）
+        <span class="e del">取り消し線</span>：抜けた字
+        <span class="e ins">黄色</span>：余分な字</p>
+      <div class="tdiff">${diff || '<span class="muted">入力がありませんでした。</span>'}</div>
+    </div>
+    <div class="navbar">
+      <button class="btn" id="retry">もう一度入力する</button>
+      <button class="btn primary" id="end">学習を終了する</button>
+    </div>`;
+  document.getElementById("retry").onclick = () => { typing = null; showTypingIntro(exam, level); };
+  document.getElementById("end").onclick = () => { typing = null; showExams(); };
+  window.scrollTo(0, 0);
 }
 
 // ---------- 管理者メニュー ----------
@@ -783,7 +1093,7 @@ async function showAdmin(kumi, reload) {
   app.innerHTML = `
     <div class="card">
       <h2>生徒の進捗状況</h2>
-      <p class="muted" style="margin-top:0">各セルは「実施回数／最新の点数／最高点」です。</p>
+      <p class="muted" style="margin-top:0">各セルは「実施回数／最新の点数／最高点」です。速度部門は点数の代わりに純字数（○字）を表示します。</p>
       <div class="filter">
         <button class="btn small" data-k="all">全クラス</button>
         ${kumis.map(k => { const [g, c] = k.split("-"); return `<button class="btn small" data-k="${k}">${g}年${c}組</button>`; }).join("")}
@@ -799,7 +1109,8 @@ async function showAdmin(kumi, reload) {
             if (!hs.length) return `<td class="muted">―</td>`;
             const last = hs[hs.length - 1].score;
             const best = Math.max(...hs.map(h => h.score));
-            return `<td>${hs.length}回／${last}点／${best}点</td>`;
+            const typ = l.level.typing || isTypingLevel(l.exam.id, l.level.name);
+            return `<td>${hs.length}回／${scoreText(last, typ)}／${scoreText(best, typ)}</td>`;
           }).join("")}</tr>`).join("")}
       </table></div>
       ${backToMenuButton()}
@@ -842,7 +1153,7 @@ async function showImport(reload) {
   app.innerHTML = `
     <div class="card">
       <h2>問題を読み込む</h2>
-      <p class="muted" style="margin-top:0">CSV（Excelで作成できます）またはJSONの問題ファイルを選んでください。
+      <p class="muted" style="margin-top:0">4択問題はCSV（Excelで作成できます）かJSON、ビジネス文書実務検定の速度部門はテキストファイル（.txt。問題文をそのまま保存したもの）を選んでください。
         同じ検定・級（部門）に同じ問題名で読み込むと、前の問題は新しい内容に置き換わります。</p>
       <div class="form">
         <label>検定・級（部門）<select id="iExam">${EXAMS.map(e => e.levels.length
@@ -852,25 +1163,46 @@ async function showImport(reload) {
         <label>制限時間（分）<input id="iTime" type="number" min="1" value="50"></label>
         <label>合格点<input id="iPass" type="number" min="0" max="100" value="70"></label>
         <label>1回に出題する問題数<input id="iCount" type="number" min="1" placeholder="空欄＝すべて"></label>
-        <label>問題ファイル<input id="iFile" type="file" accept=".csv,.json,text/csv,application/json"></label>
+        <label>問題ファイル<input id="iFile" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain"></label>
       </div>
       <p style="margin:4px 0 0"><button class="btn small" id="template">CSVのひな形をダウンロード</button></p>
       <div id="preview"></div>
       <div style="margin-top:16px"><button class="btn primary" id="iSave" disabled>この内容で保存する</button></div>
     </div>
     <div class="card">
+      <h2>全商の過去問から読み込む（ビジネス文書実務検定 速度部門）</h2>
+      <p class="muted" style="margin-top:0">全商のサイトは、ほかのサイトから直接PDFを読み込めない設定のため、次の手順で読み込みます。</p>
+      <ol class="steps">
+        <li>回と級を選び、「全商のサイトでPDFを開く」を押して、PDFをパソコンに保存します。</li>
+        <li>「保存したPDFを選ぶ」で、そのPDFを選びます。問題文が自動で読み取られます。</li>
+        <li>読み取った問題文を確認し、必要なら直して（1級の誤字訂正など）、「保存する」を押します。</li>
+      </ol>
+      <div class="form">
+        <label>回<select id="pRound">${PAST_ROUNDS.map(([r]) => `<option value="${r}">第${r}回</option>`).join("")}</select></label>
+        <label>級<select id="pGrade"><option value="1">1級</option><option value="2">2級</option><option value="3">3級</option></select></label>
+      </div>
+      <p style="margin:0 0 12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="pOpen">全商のサイトでPDFを開く</button>
+        <label class="btn filebtn">保存したPDFを選ぶ<input id="pFile" type="file" accept=".pdf,application/pdf"></label>
+      </p>
+      <div id="pPreview"></div>
+    </div>
+    <div class="card">
       <h2>読み込み済みの問題</h2>
       ${qsets.length === 0 ? '<p class="muted">まだ問題が読み込まれていません。</p>' : `
       <div class="tablewrap"><table>
-        <tr><th>検定・級（部門）</th><th>問題</th><th>問題数</th><th>出題数</th><th>制限時間</th><th>合格点</th><th>更新日時</th><th></th></tr>
+        <tr><th>検定・級（部門）</th><th>問題</th><th>問題数</th><th>出題数</th><th>制限時間</th><th>合格</th><th>更新日時</th><th></th></tr>
         ${qsets.map(s => `<tr><td>${esc(unitName(s.exam_id))}</td><td>${esc(s.level_name)}</td>
-          <td class="num">${s.total}問</td><td class="num">${Math.min(s.question_count, s.total)}問</td>
-          <td class="num">${s.time_limit}分</td><td class="num">${s.pass_score}点</td><td>${fmtDate(s.updated_at)}</td>
+          ${s.kind === "typing" ? `<td colspan="2">速度部門（入力）</td>`
+            : `<td class="num">${s.total}問</td><td class="num">${Math.min(s.question_count, s.total)}問</td>`}
+          <td class="num">${s.time_limit}分</td><td class="num">${scoreText(s.pass_score, s.kind === "typing")}</td><td>${fmtDate(s.updated_at)}</td>
           <td><button class="btn small" data-del="${s.id}">削除</button></td></tr>`).join("")}
       </table></div>`}
       ${backToMenuButton()}
     </div>`;
   bindBackToMenu();
+  document.getElementById("pOpen").onclick = () => window.open(pastUrl(), "_blank", "noopener");
+  document.getElementById("pFile").onchange = e => { if (e.target.files[0]) readPastPdf(e.target.files[0]); e.target.value = ""; };
   document.getElementById("template").onclick = downloadTemplate;
   document.getElementById("iFile").onchange = e => { if (e.target.files[0]) readQuestionFile(e.target.files[0]); };
   document.getElementById("iSave").onclick = saveImport;
@@ -943,16 +1275,38 @@ function questionsFromJson(text) {
   return { questions, errors, meta };
 }
 function checkQuestion(q) {
+  if (q && q.type === "typing") return typeof q.text === "string" && q.text.trim() ? null : "速度問題の本文（text）がありません。";
   if (!q || typeof q.q !== "string" || !q.q.trim()) return "問題文がありません。";
   if (!Array.isArray(q.choices) || q.choices.length !== 4 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が4つそろっていません。";
   if (![0, 1, 2, 3].includes(q.answer)) return "正解が「ア・イ・ウ・エ」のどれかになっていません。";
   return null;
 }
 
+// ビジネス文書実務検定 速度部門の合格基準（純字数。検定規則 第7条）
+const TYPING_PASS = { bunsho1: 700, bunsho2: 450, bunsho3: 300 };
+function setTypingForm(on) {
+  const pass = document.getElementById("iPass"), count = document.getElementById("iCount");
+  pass.parentNode.firstChild.textContent = on ? "合格（純字数）" : "合格点";
+  pass.max = on ? 5000 : 100;
+  count.parentNode.classList.toggle("hidden", on);
+  if (on) {
+    document.getElementById("iTime").value = 10;
+    pass.value = TYPING_PASS[document.getElementById("iExam").value] || pass.value;
+  }
+}
+
 async function readQuestionFile(file) {
   const text = await readText(file);
-  const isJson = /\.json$/i.test(file.name) || /^\s*[\[{]/.test(text);
-  importData = Object.assign({ fileName: file.name, meta: {} }, isJson ? questionsFromJson(text) : questionsFromCsv(text));
+  const isTxt = /\.txt$/i.test(file.name);
+  const isJson = !isTxt && (/\.json$/i.test(file.name) || /^\s*[\[{]/.test(text));
+  // テキストファイル（.txt）は、ファイル全体を速度部門の問題文1つとして読み込む
+  const parsed = isTxt
+    ? { questions: text.trim() ? [{ type: "typing", text: text.replace(/\r/g, "").replace(/^\n+|\s+$/g, "") }] : [], errors: text.trim() ? [] : ["ファイルが空です。"] }
+    : isJson ? questionsFromJson(text) : questionsFromCsv(text);
+  importData = Object.assign({ fileName: file.name, meta: {} }, parsed);
+  importData.typing = importData.questions.length > 0 && importData.questions[0].type === "typing";
+  if (importData.typing && importData.questions.length > 1) importData.errors.push("速度部門の問題は、1つのファイルに1つにしてください。");
+  setTypingForm(importData.typing);
   // JSON に書かれた設定があれば、入力欄に反映する
   const m = importData.meta || {};
   if (m.exam_id && unitById(m.exam_id)) document.getElementById("iExam").value = m.exam_id;
@@ -960,12 +1314,24 @@ async function readQuestionFile(file) {
   if (m.time_limit) document.getElementById("iTime").value = m.time_limit;
   if (m.pass_score) document.getElementById("iPass").value = m.pass_score;
   if (m.question_count) document.getElementById("iCount").value = m.question_count;
-  if (!document.getElementById("iLevel").value) document.getElementById("iLevel").value = file.name.replace(/\.(csv|json)$/i, "");
+  if (!document.getElementById("iLevel").value) document.getElementById("iLevel").value = file.name.replace(/\.(csv|json|txt)$/i, "");
   renderPreview();
 }
 function renderPreview() {
   const { questions, errors, fileName } = importData;
   const ok = questions.length > 0 && errors.length === 0;
+  if (importData.typing) {
+    const t = questions[0].text;
+    document.getElementById("preview").innerHTML = `
+      <div class="pv ${ok ? "ok" : "ng"}">
+        <b>${esc(fileName)}</b>：速度部門の問題文を読み込みました（${t.replace(/\s/g, "").length}字・${t.split("\n").length}行）。
+        ${errors.length ? `<div class="pverr"><ul>${errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>` : ""}
+      </div>
+      <details class="ritem pvq"><summary><span class="sum">読み込んだ問題文を確認する</span></summary>
+        <div class="body"><div class="box">${esc(t)}</div></div></details>`;
+    document.getElementById("iSave").disabled = !ok;
+    return;
+  }
   document.getElementById("preview").innerHTML = `
     <div class="pv ${ok ? "ok" : "ng"}">
       <b>${esc(fileName)}</b>：${questions.length}問を読み込みました。
@@ -987,11 +1353,15 @@ async function saveImport() {
   const countIn = parseInt(document.getElementById("iCount").value, 10);
   const total = importData.questions.length;
   if (!levelName) { alert("問題の名前を入力してください。"); return; }
-  if (!(time > 0) || !(pass >= 0 && pass <= 100)) { alert("制限時間と合格点を正しく入力してください。"); return; }
-  const count = countIn > 0 ? Math.min(countIn, total) : total;
+  const typ = importData.typing;
+  if (!(time > 0) || !(pass >= 0 && pass <= (typ ? 5000 : 100))) { alert(`制限時間と${typ ? "合格の純字数" : "合格点"}を正しく入力してください。`); return; }
+  const count = typ ? 1 : countIn > 0 ? Math.min(countIn, total) : total;
   const same = qsets.find(s => s.exam_id === examId && s.level_name === levelName);
   const msg = (same ? `「${unitName(examId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
-    `検定・級（部門）：${unitName(examId)}\n問題の名前：${levelName}\n問題数：${total}問（1回に${count}問出題）\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`;
+    `検定・級（部門）：${unitName(examId)}\n問題の名前：${levelName}\n` +
+    (typ ? `種類：速度部門（入力）\n制限時間：${time}分　合格：純字数${pass}字以上`
+         : `問題数：${total}問（1回に${count}問出題）\n制限時間：${time}分　合格点：${pass}点`) +
+    `\n\nこの内容で保存しますか？`;
   if (!confirm(msg)) return;
   const btn = document.getElementById("iSave");
   btn.disabled = true; btn.textContent = "保存しています…";
@@ -1010,7 +1380,7 @@ async function saveImport() {
 }
 async function deleteSet(id) {
   const s = qsets.find(x => x.id === id);
-  if (!s || !confirm(`「${unitName(s.exam_id)}　${s.level_name}」（${s.total}問）を削除しますか？\n学習者の成績の記録は残ります。`)) return;
+  if (!s || !confirm(`「${unitName(s.exam_id)}　${s.level_name}」（${s.kind === "typing" ? "速度部門" : s.total + "問"}）を削除しますか？\n学習者の成績の記録は残ります。`)) return;
   try {
     await rpc("zensho_admin_delete_set", { p_id: user.id, p_pw: user.pw, p_set_id: id });
     delete setCache[id];
@@ -1028,6 +1398,138 @@ function downloadTemplate() {
   a.download = "問題ひな形.csv";
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// ---------- 管理者：全商の過去問（ビジネス文書実務検定 速度部門）から読み込む ----------
+// [回, PDFが置かれている年のフォルダ]（全商「過去問題」ページの公開分。第53回・第50回は公開なし）
+const PAST_ROUNDS = [[76, 2026], [75, 2025], [74, 2025], [73, 2024], [72, 2024], [71, 2023], [70, 2023], [69, 2022],
+  [68, 2022], [67, 2021], [66, 2021], [65, 2020], [64, 2020], [63, 2019], [62, 2019], [61, 2018], [60, 2018],
+  [59, 2017], [58, 2017], [57, 2016], [56, 2016], [55, 2015], [54, 2015], [52, 2014], [51, 2014], [49, 2013], [48, 2013]];
+let pastImport = null;   // 読み取った過去問 { round, grade, text, printed }
+
+function pastUrl() {
+  const round = +document.getElementById("pRound").value, grade = document.getElementById("pGrade").value;
+  const year = PAST_ROUNDS.find(([r]) => r === round)[1];
+  return `https://zensho.or.jp/puf/download/exam/pastexam/${year}/wp_${round}_${grade}_sokudo_exa.pdf`;
+}
+
+// PDFの読み取りには pdf.js を使う（必要になったときだけ読み込む）
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38";
+let pdfjsLib = null;
+async function loadPdfjs() {
+  if (pdfjsLib) return pdfjsLib;
+  pdfjsLib = await import(PDFJS + "/build/pdf.min.mjs");
+  // ワーカーは別サイトのファイルを直接使えないため、取り寄せてから起動する
+  const src = await (await fetch(PDFJS + "/build/pdf.worker.min.mjs")).text();
+  pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })), { type: "module" });
+  return pdfjsLib;
+}
+
+// 速度部門問題のページから、問題文（段落ごと。段落のはじめは全角スペース）と、右端の字数表示を取り出す
+async function extractSokudo(file) {
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + "/cmaps/", cMapPacked: true }).promise;
+  for (let pn = doc.numPages; pn >= 1; pn--) {
+    const tc = await (await doc.getPage(pn)).getTextContent();
+    if (!/速度部門問題/.test(tc.items.map(i => i.str).join("").replace(/\s/g, ""))) continue;
+    const rows = [], nums = [];
+    tc.items.forEach(it => {
+      const s = it.str; if (!s.trim()) return;
+      const x = it.transform[4], y = it.transform[5];
+      if (/^\s*\d+\s*$/.test(s)) { nums.push({ y, n: +s.trim() }); return; }   // 右端の字数表示
+      let r = rows.find(r => Math.abs(r.y - y) < 3);
+      if (!r) rows.push(r = { y, items: [] });
+      r.items.push({ x, s });
+    });
+    rows.sort((a, b) => b.y - a.y);
+    const lines = rows.map(r => { r.items.sort((a, b) => a.x - b.x); return { x: r.items[0].x, text: r.items.map(i => i.s).join("").replace(/\s/g, "") }; })
+      .filter(l => l.text && !/公益財団法人|ビジネス文書実務検定試験|速度部門問題|制限時間/.test(l.text));
+    if (!lines.length) continue;
+    const minX = Math.min(...lines.map(l => l.x));
+    const paras = [];
+    lines.forEach(l => { if (l.x > minX + 4 || !paras.length) paras.push("　" + l.text); else paras[paras.length - 1] += l.text; });
+    const printed = nums.sort((a, b) => b.y - a.y).map(i => i.n);
+    return { text: paras.join("\n"), printed: printed.length ? printed[printed.length - 1] : null };
+  }
+  throw new Error("速度部門の問題のページが見つかりませんでした。速度部門の問題PDFを選んでください。");
+}
+
+async function readPastPdf(file) {
+  const round = +document.getElementById("pRound").value, grade = +document.getElementById("pGrade").value;
+  const box = document.getElementById("pPreview");
+  // ファイル名（wp_76_3_sokudo_exa.pdf）から回・級を読み取れれば、そちらに合わせる
+  const m = file.name.match(/wp_(\d+)_(\d)_sokudo/);
+  const r = m ? +m[1] : round, g = m ? +m[2] : grade;
+  box.innerHTML = `<p class="muted">PDFを読み取っています…</p>`;
+  try {
+    const res = await extractSokudo(file);
+    pastImport = { round: r, grade: g, printed: res.printed };
+    renderPastPreview(res.text);
+  } catch (ex) {
+    pastImport = null;
+    box.innerHTML = `<div class="pv ng">読み取れませんでした。（${esc(ex.message || ex)}）</div>`;
+  }
+}
+
+function renderPastPreview(text) {
+  const { round, grade, printed } = pastImport;
+  const unitId = "bunsho" + grade;
+  if (!unitById(unitId)) {
+    document.getElementById("pPreview").innerHTML = `<div class="pv ng">第${round}回は ${grade}級 の問題です。このアプリで読み込めるのは1〜3級です。</div>`;
+    return;
+  }
+  const name = `第${round}回 速度部門`;
+  document.getElementById("pPreview").innerHTML = `
+    <div class="pv" id="pStatus"></div>
+    <div class="form" style="margin-top:12px">
+      <label>保存先<input value="${esc(unitName(unitId))}" disabled></label>
+      <label>問題の名前<input id="pName" value="${esc(name)}"></label>
+      <label>合格（純字数）<input id="pPass" type="number" min="1" max="5000" value="${TYPING_PASS[unitId]}"></label>
+      <label>制限時間（分）<input id="pTime" type="number" min="1" value="10"></label>
+    </div>
+    <label class="muted" style="display:block;font-size:14px;margin-top:8px">読み取った問題文（段落のはじめは全角スペース、段落の区切りは改行です。必要なら直してください）</label>
+    <textarea id="pText" class="ptext" spellcheck="false">${esc(text)}</textarea>
+    <div style="margin-top:12px"><button class="btn primary" id="pSave">この内容で保存する</button></div>`;
+  const ta = document.getElementById("pText");
+  const check = () => {
+    const total = typingLinesHtml(ta.value).total;
+    const st = document.getElementById("pStatus");
+    const ok = printed === null || total === printed;
+    st.className = "pv " + (ok ? "ok" : "ng");
+    st.innerHTML = `第${round}回 ${grade}級の問題文を読み取りました（${typingParagraphs(ta.value).length}段落・${total}字）。` +
+      (printed === null ? "" : ok ? `PDFの字数表示（${printed}字）と一致しています。`
+        : `<br>PDFの字数表示（${printed}字）と ${total - printed > 0 ? "+" : ""}${total - printed}字 ずれています。問題文を確認してください。`);
+  };
+  ta.addEventListener("input", check);
+  check();
+  document.getElementById("pSave").onclick = () => savePast(unitId);
+}
+
+async function savePast(unitId) {
+  const levelName = document.getElementById("pName").value.trim();
+  const pass = parseInt(document.getElementById("pPass").value, 10);
+  const time = parseInt(document.getElementById("pTime").value, 10);
+  const text = typingParagraphs(document.getElementById("pText").value).join("\n");
+  if (!levelName || !text) { alert("問題の名前と問題文を入れてください。"); return; }
+  if (!(pass > 0) || !(time > 0)) { alert("合格の純字数と制限時間を正しく入力してください。"); return; }
+  const same = qsets.find(s => s.exam_id === unitId && s.level_name === levelName);
+  if (!confirm((same ? `「${unitName(unitId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定・級（部門）：${unitName(unitId)}\n問題の名前：${levelName}\n種類：速度部門（入力）\n制限時間：${time}分　合格：純字数${pass}字以上\n\nこの内容で保存しますか？`)) return;
+  const btn = document.getElementById("pSave");
+  btn.disabled = true; btn.textContent = "保存しています…";
+  try {
+    const id = await rpc("zensho_admin_save_set", {
+      p_id: user.id, p_pw: user.pw, p_exam_id: unitId, p_level_name: levelName,
+      p_question_count: 1, p_time_limit: time, p_pass_score: pass,
+      p_questions: [{ type: "typing", title: `第${pastImport.round}回`, text }]
+    });
+    delete setCache[id];
+    alert("保存しました。学習者がログインすると、この問題を選べるようになります。");
+    showImport(true);
+  } catch (ex) {
+    alert("保存できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で保存する";
+  }
 }
 
 // ---------- 管理者：学習者を登録する ----------
