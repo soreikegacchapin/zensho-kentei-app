@@ -136,6 +136,8 @@
   .jttl { font-weight: bold; margin-bottom: 4px; }
   .jttl.o { color: var(--ok); } .jttl.x { color: var(--ng); }
   .mark.p { background: var(--warn); }
+  .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
+  .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
   .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: rgba(15, 23, 42, .35); z-index: 5; }
   .countdown span { width: 160px; height: 160px; border-radius: 50%; background: var(--card); color: var(--primary);
@@ -720,7 +722,7 @@ function confirmGrade() {
 //   計算   { type:"calc", q, answer:12000, unit:"円", exp, points }
 //   精算表 { type:"worksheet", q, rows:[{ a:"現金", v:[試算表借,試算表貸,整理借,整理貸,損益借,損益貸,貸借借,貸借貸] }], exp, points }
 //          （v の数字がない欄は null。試算表の欄は問題として表示し、残りの6欄を解答する）
-const TYPE_LABEL = { choice: "4択", journal: "仕訳", calc: "計算", worksheet: "精算表" };
+const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表" };
 const WS_HEAD = ["試算表", "整理記入", "損益計算書", "貸借対照表"];
 function qType(q) { return q.type || "choice"; }
 
@@ -1458,6 +1460,27 @@ async function showImport(reload) {
       <div id="pPreview"></div>
     </div>
     <div class="card">
+      <h2>全商の過去問から読み込む（簿記実務検定 仕訳問題）</h2>
+      <p class="muted" style="margin-top:0">問題PDFから仕訳の問題文と勘定科目を自動で読み取ります。正解は解答PDFを見ながら入力してください
+        （解答PDFは文字の並びが複雑なため、自動では読み取りません）。</p>
+      <ol class="steps">
+        <li>回と級を選び、「問題PDFを開く」「解答PDFを開く」で、PDFをパソコンに保存します。</li>
+        <li>「保存した問題PDFを選ぶ」で問題PDFを選ぶと、仕訳の問題が一覧になります。</li>
+        <li>解答PDFを見ながら、各問題の正解（勘定科目と金額）を入力し、「保存する」を押します。</li>
+      </ol>
+      <div class="form">
+        <label>回<select id="bRound">${BOKI_PAST.map(([r]) => `<option value="${r}">第${r}回</option>`).join("")}</select></label>
+        <label>級・部門<select id="bGrade"><option value="2">2級</option><option value="3">3級</option>
+          <option value="1_acc">1級 会計</option><option value="1_cos">1級 原価計算</option></select></label>
+      </div>
+      <p style="margin:0 0 12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="bOpenQ">問題PDFを開く</button>
+        <button class="btn" id="bOpenA">解答PDFを開く</button>
+        <label class="btn filebtn">保存した問題PDFを選ぶ<input id="bFile" type="file" accept=".pdf,application/pdf"></label>
+      </p>
+      <div id="bPreview"></div>
+    </div>
+    <div class="card">
       <h2>読み込み済みの問題</h2>
       ${qsets.length === 0 ? '<p class="muted">まだ問題が読み込まれていません。</p>' : `
       <div class="tablewrap"><table>
@@ -1473,6 +1496,12 @@ async function showImport(reload) {
   bindBackToMenu();
   document.getElementById("pOpen").onclick = () => window.open(pastUrl(), "_blank", "noopener");
   document.getElementById("pFile").onchange = e => { if (e.target.files[0]) readPastPdf(e.target.files[0]); e.target.value = ""; };
+  document.getElementById("bOpenQ").onclick = () => window.open(bokiPastUrl("q"), "_blank", "noopener");
+  document.getElementById("bOpenA").onclick = () => {
+    const u = bokiPastUrl("a");
+    if (u) window.open(u, "_blank", "noopener"); else alert("この回の解答PDFは、全商のサイトで公開されていません（第92回以降に公開）。");
+  };
+  document.getElementById("bFile").onchange = e => { if (e.target.files[0]) readBokiPdf(e.target.files[0]); e.target.value = ""; };
   document.getElementById("template").onclick = downloadTemplate;
   document.getElementById("iFile").onchange = e => { if (e.target.files[0]) readQuestionFile(e.target.files[0]); };
   document.getElementById("iSave").onclick = saveImport;
@@ -1560,7 +1589,7 @@ function questionsFromCsv(text) {
   const head = rows[0].map(h => h.trim());
   const col = name => head.indexOf(name);
   if (col("借方科目1") >= 0 || (col("答え") >= 0 && col("選択肢ア") < 0) || col("勘定科目") >= 0) return bokiFromCsv(rows, head);
-  ["問題文", "選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ", "正解"].forEach(n => {
+  ["問題文", "選択肢ア", "選択肢イ", "正解"].forEach(n => {
     if (col(n) < 0) errors.push(`1行目に「${n}」の列がありません。ひな形の列名と同じにしてください。`);
   });
   if (errors.length) return { questions, errors };
@@ -1569,7 +1598,7 @@ function questionsFromCsv(text) {
     const line = i + 2;
     const q = {
       q: get(r, "問題文"),
-      choices: ["選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ"].map(n => get(r, n)),
+      choices: ["選択肢ア", "選択肢イ", "選択肢ウ", "選択肢エ"].map(n => get(r, n)).filter((c, k, all) => c || all.slice(k).some(Boolean)),   // 使わない「ウ」「エ」は空欄でよい
       answer: answerIndex(get(r, "正解")),
       exp: get(r, "解説")
     };
@@ -1606,8 +1635,9 @@ function checkQuestion(q) {
     return null;
   }
   if (q.type === "calc") return typeof q.answer === "number" ? null : "答えが数字になっていません。";
-  if (!Array.isArray(q.choices) || q.choices.length !== 4 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が4つそろっていません。";
-  if (![0, 1, 2, 3].includes(q.answer)) return "正解が「ア・イ・ウ・エ」のどれかになっていません。";
+  // 選択肢は2〜4つ（全商の過去問には3択の問題もある）
+  if (!Array.isArray(q.choices) || q.choices.length < 2 || q.choices.length > 4 || q.choices.some(c => typeof c !== "string" || !c.trim())) return "選択肢が2〜4つそろっていません。";
+  if (!(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.choices.length)) return "正解が選択肢のどれかになっていません。";
   return null;
 }
 
@@ -1906,6 +1936,189 @@ async function savePast(unitId) {
     });
     delete setCache[id];
     alert("保存しました。学習者がログインすると、この問題を選べるようになります。");
+    showImport(true);
+  } catch (ex) {
+    alert("保存できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で保存する";
+  }
+}
+
+// ---------- 管理者：全商の過去問（簿記実務検定）から仕訳問題を読み込む ----------
+// [回, PDFが置かれている年のフォルダ]（全商「過去問題」ページの公開分。解答PDFは第92回以降）
+const BOKI_PAST = [[102, 2026], [101, 2026], [100, 2025], [99, 2025], [98, 2024], [97, 2024], [96, 2023], [95, 2023],
+  [94, 2022], [93, 2022], [92, 2021], [91, 2021], [90, 2020], [89, 2019], [88, 2019], [87, 2018], [86, 2018], [85, 2018],
+  [84, 2017], [83, 2017], [82, 2016], [81, 2016], [80, 2015], [79, 2015], [78, 2014], [77, 2014], [76, 2013], [75, 2013],
+  [74, 2012], [73, 2012], [72, 2011], [71, 2011], [70, 2010], [69, 2010], [68, 2009], [67, 2009], [66, 2008], [65, 2008],
+  [64, 2007], [63, 2007]];
+const BOKI_GRADE_UNIT = { "2": "boki2", "3": "boki3", "1_acc": "boki1", "1_cos": "boki1g" };
+let bokiImport = null;   // 読み取った仕訳問題 { round, grade, unitId, items:[{ head, text, accounts }] }
+
+function bokiPastUrl(kind) {
+  const round = +document.getElementById("bRound").value, grade = document.getElementById("bGrade").value;
+  const year = BOKI_PAST.find(([r]) => r === round)[1];
+  if (kind === "a") return round >= 92 ? `https://zensho.or.jp/puf/download/exam/pastexam/${year}/bk_${round}_an.pdf` : null;
+  const name = grade === "1_cos" && round === 95 ? "1_cos_" : grade;   // 第95回の原価計算だけファイル名が違う
+  return `https://zensho.or.jp/puf/download/exam/pastexam/${year}/bk_${round}_${name}${grade.startsWith("1") ? "" : "_exa"}.pdf`;
+}
+
+// PDFの文字を行ごとにまとめる（ページ順・上から順。解答用紙のページは除く）
+async function pdfLines(file) {
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + "/cmaps/", cMapPacked: true }).promise;
+  const out = [];
+  for (let pn = 1; pn <= doc.numPages; pn++) {
+    const tc = await (await doc.getPage(pn)).getTextContent();
+    const rows = [];
+    tc.items.forEach(it => {
+      if (!it.str.trim()) return;
+      const x = it.transform[4], y = it.transform[5];
+      let r = rows.find(r => Math.abs(r.y - y) < 3);
+      if (!r) rows.push(r = { y, items: [] });
+      r.items.push({ x, s: it.str });
+    });
+    rows.sort((a, b) => b.y - a.y);
+    const lines = rows.map(r => r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(" ").trim());
+    if (lines.some(l => /解\s*答\s*用\s*紙/.test(l))) break;   // ここから先は解答用紙
+    out.push(...lines, "（改ページ）");
+  }
+  return out;
+}
+
+// 文字の間の空白をつめ、「\」（円記号）を「¥」に、「90, 000」を「90,000」にする
+function tidyJa(s) {
+  return s.replace(/\\\s*/g, "¥").replace(/(\d)\s*,\s*(\d)/g, "$1,$2")
+    .replace(/\s+/g, " ").replace(/ (?![A-Za-z0-9])|(?<![A-Za-z0-9]) /g, "").trim();
+}
+// 「現 金 普 通 預 金 …」のような行を、知っている勘定科目に区切る（区切れなければ null）
+function splitAccounts(line, known) {
+  const s = line.replace(/\s/g, ""), out = [];
+  let i = 0;
+  while (i < s.length) {
+    const hit = known.filter(a => s.startsWith(a, i)).sort((a, b) => b.length - a.length)[0];
+    if (!hit) return null;
+    out.push(hit); i += hit.length;
+  }
+  return out.length ? out : null;
+}
+
+// 問題PDFから「仕訳を示しなさい」の問題（ａ．ｂ．…）と、使う勘定科目を取り出す
+function extractJournalItems(lines) {
+  const known = [...new Set(Object.values(window.BOKI_ACCOUNTS || {}).flat())];
+  const items = [];
+  lines = lines.map(l => l.replace(/[\u0000-\u001f]/g, "").trim());   // PDFに混ざっている制御文字を除く
+  for (let i = 0; i < lines.length; i++) {
+    if (!/仕訳を示しなさい/.test(lines[i])) continue;
+    const head = tidyJa(lines[i]).replace(/^\d+/, "").replace(/^[⑴-⑽]/, "");
+    const block = [];
+    let accounts = [];
+    let j = i + 1, cur = null;
+    for (; j < lines.length; j++) {
+      const l = lines[j];
+      if (/^[ａ-ｚ]\s*．/.test(l)) { cur = { head, text: l.replace(/^([ａ-ｚ])\s*．\s*/, "$1．"), accounts: [] }; block.push(cur); continue; }
+      // 問題文の前に勘定科目が並んでいることもある
+      if (!cur) { const acc = splitAccounts(l, known); if (acc && (acc.length >= 2 || accounts.length)) { accounts = accounts.concat(acc); continue; } }
+      if (/^次の|^\d+\s*次の|^[⑴-⑽]|^\d+$|問題−|^（改ページ）$|仕訳を示しなさい/.test(l) || !cur) break;
+      cur.text += l;
+    }
+    // 問題文のあと（問題番号の行のあと）に勘定科目が並んでいることもある
+    if (!accounts.length) {
+      for (let k = j; k < Math.min(lines.length, j + 40); k++) {
+        if (/^（改ページ）$/.test(lines[k])) break;
+        const acc = splitAccounts(lines[k], known);
+        if (acc && acc.length >= 2) { accounts = accounts.concat(acc); continue; }
+        if (accounts.length) break;
+      }
+    }
+    block.forEach(it => { it.text = tidyJa(it.text); it.accounts = accounts; });
+    items.push(...block);
+    i = j - 1;
+  }
+  return items;
+}
+
+async function readBokiPdf(file) {
+  const box = document.getElementById("bPreview");
+  const grade = document.getElementById("bGrade").value;
+  // ファイル名（bk_102_2_exa.pdf など）から回・級を読み取れれば、そちらに合わせる
+  const m = file.name.match(/bk_(\d+)_(2|3|1_acc|1_cos)/);
+  const round = m ? +m[1] : +document.getElementById("bRound").value, g = m ? m[2] : grade;
+  box.innerHTML = `<p class="muted">PDFを読み取っています…</p>`;
+  try {
+    const items = extractJournalItems(await pdfLines(file));
+    if (!items.length) throw new Error("「仕訳を示しなさい」の問題が見つかりませんでした。簿記の問題PDFを選んでください。");
+    bokiImport = { round, grade: g, unitId: BOKI_GRADE_UNIT[g], items };
+    renderBokiPreview();
+  } catch (ex) {
+    bokiImport = null;
+    box.innerHTML = `<div class="pv ng">読み取れませんでした。（${esc(ex.message || ex)}）</div>`;
+  }
+}
+
+function renderBokiPreview() {
+  const { round, unitId, items } = bokiImport;
+  const unit = unitById(unitId);
+  const known = accountsFor(unit);
+  const extra = [...new Set(items.flatMap(it => it.accounts))].filter(a => !known.includes(a));
+  document.getElementById("bPreview").innerHTML = `
+    <div class="pv ok">第${round}回 ${esc(unit.level.name)}の問題PDFから、仕訳の問題を ${items.length}問 読み取りました。
+      解答PDFを見ながら、正解を入力してください。読み込まない問題は、左上のチェックを外してください。</div>
+    <div class="form" style="margin-top:12px">
+      <label>保存先<input value="${esc(unit.name)}" disabled></label>
+      <label>問題の名前<input id="bName" value="第${round}回 仕訳"></label>
+      <label>制限時間（分）<input id="bTime" type="number" min="1" value="${Math.max(5, items.length * 3)}"></label>
+      <label>合格点<input id="bPass" type="number" min="0" max="100" value="70"></label>
+    </div>
+    ${items.map((it, i) => `
+      <div class="bitem">
+        <label class="bcheck"><input type="checkbox" class="bUse" data-i="${i}" checked> 問${i + 1}を読み込む</label>
+        <textarea class="ptext bText" data-i="${i}" style="min-height:90px">${esc(it.text)}</textarea>
+        <label class="muted" style="display:block;font-size:13px;margin:6px 0 2px">使う勘定科目（問題の下に表示されます。「・」で区切ってください）</label>
+        <input class="ans bAcc" data-i="${i}" value="${esc(it.accounts.join("・"))}">
+        <table class="jtable" style="margin-top:8px">
+          <tr><th colspan="2">借　方（正解）</th><th colspan="2">貸　方（正解）</th></tr>
+          ${[0, 1, 2, 3].map(r => `<tr>
+            <td><input class="ans acc bA" data-i="${i}" data-k="debit-${r}-a" list="bAcctList"></td><td><input class="ans amt bA" data-i="${i}" data-k="debit-${r}-n" inputmode="numeric"></td>
+            <td><input class="ans acc bA" data-i="${i}" data-k="credit-${r}-a" list="bAcctList"></td><td><input class="ans amt bA" data-i="${i}" data-k="credit-${r}-n" inputmode="numeric"></td></tr>`).join("")}
+        </table>
+        <input class="ans bExp" data-i="${i}" placeholder="解説（任意）" style="margin-top:6px">
+      </div>`).join("")}
+    <datalist id="bAcctList">${[...known, ...extra].map(a => `<option value="${esc(a)}">`).join("")}</datalist>
+    <div style="margin-top:12px"><button class="btn primary" id="bSave">この内容で保存する</button></div>`;
+  document.querySelectorAll("#bPreview .amt").forEach(el => el.addEventListener("blur", () => { const v = parseAmount(el.value); if (v !== null) el.value = fmtAmount(v); }));
+  document.getElementById("bSave").onclick = saveBokiPast;
+}
+
+async function saveBokiPast() {
+  const { unitId, items, round } = bokiImport;
+  const levelName = document.getElementById("bName").value.trim();
+  const time = parseInt(document.getElementById("bTime").value, 10), pass = parseInt(document.getElementById("bPass").value, 10);
+  if (!levelName || !(time > 0) || !(pass >= 0 && pass <= 100)) { alert("問題の名前・制限時間・合格点を正しく入力してください。"); return; }
+  const questions = [], errors = [];
+  items.forEach((it, i) => {
+    if (!document.querySelector(`.bUse[data-i="${i}"]`).checked) return;
+    const val = k => document.querySelector(`.bA[data-i="${i}"][data-k="${k}"]`).value;
+    const side = s => [0, 1, 2, 3].map(r => ({ a: normAccount(val(`${s}-${r}-a`)), n: parseAmount(val(`${s}-${r}-n`)) })).filter(x => x.a || x.n);
+    const acc = document.querySelector(`.bAcc[data-i="${i}"]`).value.split(/[・,，、\s]+/).filter(Boolean);
+    const q = { type: "journal", q: `${it.head}\n${document.querySelector(`.bText[data-i="${i}"]`).value.trim()}`,
+      debit: side("debit"), credit: side("credit"), exp: document.querySelector(`.bExp[data-i="${i}"]`).value.trim() };
+    if (acc.length) q.items = ["勘定科目：" + acc.join("・")];
+    const msg = checkQuestion(q);
+    if (msg) errors.push(`問${i + 1}：${msg}`); else questions.push(q);
+  });
+  if (errors.length) { alert("正解の入力を確認してください。\n\n" + errors.join("\n")); return; }
+  if (!questions.length) { alert("読み込む問題がありません。"); return; }
+  const same = qsets.find(s => s.exam_id === unitId && s.level_name === levelName);
+  if (!confirm((same ? `「${unitName(unitId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定・級（部門）：${unitName(unitId)}\n問題の名前：${levelName}\n仕訳：${questions.length}問\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`)) return;
+  const btn = document.getElementById("bSave");
+  btn.disabled = true; btn.textContent = "保存しています…";
+  try {
+    const id = await rpc("zensho_admin_save_set", {
+      p_id: user.id, p_pw: user.pw, p_exam_id: unitId, p_level_name: levelName,
+      p_question_count: questions.length, p_time_limit: time, p_pass_score: pass, p_questions: questions
+    });
+    delete setCache[id];
+    alert(`保存しました（第${round}回・仕訳${questions.length}問）。学習者がログインすると、この問題を選べるようになります。`);
     showImport(true);
   } catch (ex) {
     alert("保存できませんでした。（" + (ex.message || ex) + "）");
