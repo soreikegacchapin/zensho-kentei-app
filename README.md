@@ -19,3 +19,7 @@
 ## Supabase の設定
 
 `supabase_setup.sql`（名簿・成績。パスワードを含むため非公開）、`supabase_questions.sql`（問題）、`supabase_students.sql`（学習者の登録・パスワード変更）、`supabase_typing.sql`（ビジネス文書 速度部門）を SQL Editor で実行します。
+
+## 更新するとき
+
+`index.html` の `APP_VERSION` を新しい日付などに変えてから GitHub に送ると、古い画面を覚えているブラウザも、開いたときに自動で最新の画面に読み込み直されます。

@@ -259,8 +259,12 @@
 <main id="app"></main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
-<script src="data/exams.js"></script>
-<script src="data/accounts.js"></script>
+<script>
+// アプリの版。更新して GitHub に送るたびに変える（古い画面が残っているブラウザは、開いたときに自動で読み込み直す）
+const APP_VERSION = "2026-12-01";
+// 検定一覧・勘定科目も、版ごとに読み込み直す
+document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script>`);
+</script>
 <script>
 "use strict";
 const KANA = ["ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク"];
@@ -2789,7 +2793,23 @@ function showChangePassword() {
   };
 }
 
+// ---------- 新しい版の確認 ----------
+// ブラウザが古いページを覚えていると、更新した内容が反映されないことがある。
+// 開いたときにサーバーの最新のページを確かめ、版が違えば一度だけ読み込み直す。
+async function checkNewVersion() {
+  try {
+    const html = await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text();
+    const m = html.match(/const APP_VERSION = "([^"]+)"/);
+    if (!m || m[1] === APP_VERSION) return;
+    const key = "zensho_reloaded_" + m[1];
+    if (sessionStorage.getItem(key)) return;   // 同じ版で何度も読み込み直さない
+    sessionStorage.setItem(key, "1");
+    if (!user) location.replace(location.pathname + "?v=" + encodeURIComponent(m[1]));   // 解答中は読み込み直さない
+  } catch (e) { /* 確認できなくても、そのまま使える */ }
+}
+
 showLogin();
+checkNewVersion();
 </script>
 </body>
 </html>
