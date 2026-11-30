@@ -16,6 +16,11 @@
 //       choices: 4つの選択肢（ア・イ・ウ・エの順）
 //       answer:  正解の番号（0=ア, 1=イ, 2=ウ, 3=エ）
 //       exp:     解説
+//     簿記の問題（type で種類を指定。points は配点、省略すると1点）
+//       仕訳   { "type": "journal", "q": "…", "debit": [{ "a": "仕入", "n": 50000 }], "credit": [{ "a": "買掛金", "n": 50000 }], "exp": "…" }
+//       計算   { "type": "calc", "q": "…", "answer": 1400000, "unit": "円", "exp": "…" }
+//       精算表 { "type": "worksheet", "q": "決算整理事項…", "rows": [{ "a": "現金", "v": [試算表借, 試算表貸, 整理借, 整理貸, 損益借, 損益貸, 貸借借, 貸借貸] }] }
+//              （金額のない欄は null。精算表は、正しく記入した欄の割合で部分点）
 
 // cbt: true … 全商のCBT方式の試験に移行する区分（全商「CBT体験版の公開について」の一覧による）
 //   ・簿記実務検定 2級・3級
@@ -24,10 +29,13 @@
 //   ・商業経済検定 3級「ビジネス基礎」
 //   ・ビジネスコミュニケーション検定
 window.EXAMS = [
+  // 簿記：制限時間は3級50分・2級60分（CBT）、1級は各部門90分。1級は会計・原価計算の2部門（検定規則・施行細則）
+  // accounts：仕訳・精算表の解答欄に出す勘定科目（data/accounts.js）
   { id: "boki", name: "簿記実務検定", levels: [
-    { id: "boki1", name: "1級" },
-    { id: "boki2", name: "2級", cbt: true },
-    { id: "boki3", name: "3級", cbt: true }
+    { id: "boki1", name: "1級 会計", time: 90, accounts: ["g3", "g2", "g1"] },
+    { id: "boki1g", name: "1級 原価計算", time: 90, accounts: ["g3", "g2", "cost"] },
+    { id: "boki2", name: "2級", cbt: true, time: 60, accounts: ["g3", "g2"] },
+    { id: "boki3", name: "3級", cbt: true, time: 50, accounts: ["g3"] }
   ] },
   { id: "bunsho", name: "ビジネス文書実務検定", levels: [
     { id: "bunsho1", name: "1級", cbt: true },
@@ -65,6 +73,7 @@ window.EXAMS.forEach(exam => {
   if (exam.levels.length === 0) {
     window.UNITS.push({ id: exam.id, name: exam.name, exam, level: null, cbt: !!exam.cbt });
   } else {
-    exam.levels.forEach(level => window.UNITS.push({ id: level.id, name: exam.name + "　" + level.name, exam, level, cbt: !!level.cbt }));
+    exam.levels.forEach(level => window.UNITS.push({ id: level.id, name: exam.name + "　" + level.name, exam, level, cbt: !!level.cbt,
+      time: level.time, accounts: level.accounts }));
   }
 });
