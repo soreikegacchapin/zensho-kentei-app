@@ -2439,7 +2439,8 @@ function ecoParseAnswers(ansItems, sheetItems) {
     const band = a => a.y < r.y - 6 && a.y > r.y - 45;
     const nums = ansItems.filter(a => band(a) && /^\d{1,2}$/.test(a.s.trim()) && a.x < maxX && a.y > r.y - 28).sort((a, b) => a.x - b.x);
     // 解答用紙に印刷されている文字（「量」など）も位置の計算には入れ、答えの文字からは除く
-    const cands = ansItems.filter(a => band(a) && a.y <= r.y - 18 && a.x < scoreX - 5 && !nums.includes(a) && !isLabel(a.s));
+    // 答えの文字は少し上下にずれて書かれていることもある（「企業家」の「企」など）ので、大問の番号と同じ高さまで含める
+    const cands = ansItems.filter(a => band(a) && a.x < scoreX - 5 && !nums.includes(a) && !isLabel(a.s) && !/^\d{1,2}$/.test(a.s.trim()));
     nums.forEach((n, ni) => {
       const xEnd = nums[ni + 1] ? nums[ni + 1].x : Infinity;
       const labs = r.labels.filter(l => l.x > n.x && l.x < xEnd);
@@ -2466,8 +2467,11 @@ function ecoParseAnswers(ansItems, sheetItems) {
         const ys = g.filter(a => !/[（）()]/.test(a.s)).map(a => Math.round(a.y));
         const baseY = ys.length ? ys.sort((a, b) => ys.filter(v => v === b).length - ys.filter(v => v === a).length)[0] : g[0].y;
         // 印刷されている文字（「調査」など）は、高さが少しずれていても答えの行として扱う
-        const isSub = a => !printed.includes(a) && Math.abs(a.y - baseY) > 4;
-        const main = g.filter(a => !isSub(a)), sub = g.filter(isSub);
+        // 別解は（ ）つきで書かれているので、（ ）のない文字は高さがずれていても答えの文字として扱う
+        const isSub = a => !printed.includes(a) && /[（）()]/.test(a.s) && Math.abs(a.y - baseY) > 4;
+        let main = g.filter(a => !isSub(a)), sub = g.filter(isSub);
+        // 下の行に（ ）がなければ別解ではない（文字の高さが少しずれているだけ）ので、答えに戻す
+        if (!/[（(]/.test(join(sub))) { main = g; sub = []; }
         // 解答用紙に印刷されている文字：答えの前後にあるものは欄の外（「量」など）、途中にあるもの（「・」など）は答えに含める
         let s = 0, e = main.length;
         while (s < e && printed.includes(main[s])) s++;
@@ -2476,8 +2480,18 @@ function ecoParseAnswers(ansItems, sheetItems) {
         const alts = [];
         const takeParens = str => str.replace(/[（(]([^）)]*)[）)]/g, (m, inner) => { inner.split(/[，,、]/).map(x => x.trim()).filter(Boolean).forEach(x => alts.push(x)); return ""; });
         ans = takeParens(ans);
-        takeParens(join(sub));
-        return { ans, alts, prefix: join(main.slice(0, s)).replace(/^[（(]|[）)]$/g, ""), suffix: join(main.slice(e)).replace(/^[（(]|[）)]$/g, "") };
+        // 下の行の（ ）が1つだけで、答えの一部の文字の真下にある（「（起）」→「企」の下）ときは、その文字を置きかえた答えを別解にする
+        const subParen = sub.filter(a => /[（(][^）)]+[）)]/.test(a.s));
+        if (sub.length === 1 && subParen.length === 1) {
+          const inner = sub[0].s.replace(/\s/g, "").replace(/^[（(]|[）)]$/g, "");
+          const body = main.slice(s, e), over = body.filter(a => a.x + a.w > sub[0].x && a.x < sub[0].x + sub[0].w);
+          if (over.length && over.length < body.length && join(over).length === inner.length && !/[，,、]/.test(inner)) {
+            alts.push(body.map(a => over.includes(a) ? (over[0] === a ? inner : "") : a.s).join("").replace(/\s/g, ""));
+          } else takeParens(join(sub));
+        } else takeParens(join(sub));
+        // 全体が（ ）で囲まれているときだけ、かっこを外す（「の原則（主義）」はそのまま）
+        const unwrap = t => /^[（(][^（()）]*[）)]$/.test(t) ? t.slice(1, -1) : t;
+        return { ans, alts, prefix: unwrap(join(main.slice(0, s))), suffix: unwrap(join(main.slice(e))) };
       });
     });
   });
