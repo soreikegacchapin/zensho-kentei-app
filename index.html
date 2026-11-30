@@ -136,6 +136,10 @@
   .jttl { font-weight: bold; margin-bottom: 4px; }
   .jttl.o { color: var(--ok); } .jttl.x { color: var(--ng); }
   .mark.p { background: var(--warn); }
+  .ttitle { text-align: center; font-weight: bold; letter-spacing: .3em; margin-bottom: 6px; }
+  .ttable { min-width: 560px; }
+  .ttable td.blank { background: #fafbfc; }
+  .ttable .ans.acc { min-width: 110px; }
   .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
   .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
   .bitem.filled { border-color: #9dd3b4; background: #f5fbf7; }
@@ -261,7 +265,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
 <script>
 // アプリの版。更新して GitHub に送るたびに変える（古い画面が残っているブラウザは、開いたときに自動で読み込み直す）
-const APP_VERSION = "2026-12-01";
+const APP_VERSION = "2026-12-01b";
 // 検定一覧・勘定科目も、版ごとに読み込み直す
 document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script>`);
 </script>
@@ -667,7 +671,15 @@ function renderQuestion() {
     bindNav();
     return;
   }
-  app.innerHTML = `
+  // 簿記の検定では、選択問題もCBTの画面と同じように「左に問題、右に選択肢」にする
+  const split = session.exam && session.exam.exam && session.exam.exam.id === "boki";
+  app.innerHTML = split ? `
+    <div class="card wide">${head}
+      <div class="qsplit">
+        <div class="qleft">${questionBody(q)}</div>
+        <div class="qright"><p class="muted" style="margin:0 0 8px">正しいものを1つ選んでください。</p><div class="choices" id="choices" style="margin-top:0"></div></div>
+      </div>
+    </div>${nav}` : `
     <div class="card">${head}
       ${questionBody(q)}
       <div class="choices" id="choices"></div>
@@ -731,7 +743,21 @@ function confirmGrade() {
 //   計算   { type:"calc", q, answer:12000, unit:"円", exp, points }
 //   精算表 { type:"worksheet", q, rows:[{ a:"現金", v:[試算表借,試算表貸,整理借,整理貸,損益借,損益貸,貸借借,貸借貸] }], exp, points }
 //          （v の数字がない欄は null。試算表の欄は問題として表示し、残りの6欄を解答する）
-const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表", text: "記述" };
+//   表     { type:"table", q, title:"貸借対照表", head:["資産", "金額", …], rows:[[マス, マス, …], …], exp, points }
+//          マス：文字列＝印刷されている文字、null＝空のマス、{ n: 1000 }＝金額を入れるマス（{ n: null } は空けておくマス）、
+//                { t: "前払家賃", alts: ["前払費用"] }＝文字（勘定科目など）を入れるマス
+//          （正しく入れたマスの割合で部分点。空けておくマスに書いた数だけ減点）
+function tableCells(q) {   // 解答するマスの一覧 [{ k:"行-列", spec }]
+  const out = [];
+  q.rows.forEach((row, r) => row.forEach((c, i) => { if (c && typeof c === "object") out.push({ k: r + "-" + i, spec: c }); }));
+  return out;
+}
+function tableCellOk(spec, v) {
+  if ("n" in spec) { const x = parseAmount(v); return spec.n === null ? (x === null || x === 0) : x === spec.n; }
+  const norm = s => String(s || "").normalize("NFKC").replace(/[\s・･]/g, "");
+  return !!norm(v) && [spec.t, ...(spec.alts || [])].some(t => norm(t) === norm(v));
+}
+const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表", text: "記述", table: "表" };
 const WS_HEAD = ["試算表", "整理記入", "損益計算書", "貸借対照表"];
 function qType(q) { return q.type || "choice"; }
 
@@ -758,7 +784,7 @@ function isAnswered(q, a) {
     case "choice": return true;
     case "calc": case "text": return String(a).trim() !== "";
     case "journal": return ["debit", "credit"].some(s => (a[s] || []).some(r => (r.a || "").trim() || (r.n || "").trim()));
-    case "worksheet": return Object.values(a.cells || {}).some(v => String(v).trim());
+    case "worksheet": case "table": return Object.values(a.cells || {}).some(v => String(v).trim());
   }
   return false;
 }
@@ -799,6 +825,17 @@ function gradeQuestion(q, a) {
     const ok = !!a && sameSide(journalSide(q.debit), journalSide(a.debit)) && sameSide(journalSide(q.credit), journalSide(a.credit));
     return { earned: ok ? points : 0, points, ok };
   }
+  if (type === "table") {
+    const cells = (a && a.cells) || {};
+    let need = 0, right = 0, extra = 0;
+    tableCells(q).forEach(({ k, spec }) => {
+      const empty = "n" in spec && spec.n === null;
+      if (empty) { if (!tableCellOk(spec, cells[k])) extra++; }
+      else { need++; if (tableCellOk(spec, cells[k])) right++; }
+    });
+    const ratio = need ? Math.max(0, right - extra) / need : 0;
+    return { earned: points * ratio, points, ok: ratio === 1, right, need, extra };
+  }
   // 精算表：正解に金額がある欄の数を満点とし、合っている欄の数から、空けるべき欄に書いた数を引いて部分点にする
   const cells = (a && a.cells) || {};
   let need = 0, right = 0, extra = 0;
@@ -817,8 +854,25 @@ function gradeQuestion(q, a) {
 function amountInput(key, val, cls = "") {
   return `<input class="ans amt ${cls}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${esc(val || "")}">`;
 }
+// 表の問題の表（解答用・結果用）
+function tableHtml(q, cellHtml) {
+  return `${q.title ? `<div class="ttitle">${esc(q.title)}</div>` : ""}<div class="wswrap"><table class="wstable ttable">
+    ${q.head ? `<tr>${q.head.map(h => `<th>${esc(h)}</th>`).join("")}</tr>` : ""}
+    ${q.rows.map((row, r) => `<tr>${row.map((c, i) =>
+      c === null ? `<td class="blank"></td>`
+      : typeof c === "string" ? `<th class="acct">${esc(c)}</th>`
+      : cellHtml(r + "-" + i, c)).join("")}</tr>`).join("")}
+  </table></div>`;
+}
 function answerFormHtml(q, a) {
   const type = qType(q);
+  if (type === "table") {
+    const cells = (a && a.cells) || {};
+    return tableHtml(q, (k, c) => "n" in c
+      ? `<td>${amountInput(k, cells[k], "ws")}</td>`
+      : `<td><input class="ans acc" data-k="${k}" list="acctList" autocomplete="off" value="${esc(cells[k] || "")}"></td>`) +
+      `<p class="muted">金額は数字で、空欄の科目名は文字で入力してください。金額のないマスは空けておいてください。</p>`;
+  }
   if (type === "text") {
     // 記述：解答用紙にもともと印刷されている文字（例：「（　）量」）があれば、入力欄の前後に表示する
     return `<div class="calcans"><label>答え<span class="row">${esc(q.prefix || "")}
@@ -893,6 +947,15 @@ function bindAnswerForm(q, cur) {
 // 結果画面：自分の解答と正解
 function answerReviewHtml(q, a, g) {
   const type = qType(q);
+  if (type === "table") {
+    const cells = (a && a.cells) || {};
+    return `<p class="muted">正しく入れたマス：${g.right} / ${g.need}${g.extra ? `　空けるべきマスへの記入：${g.extra}` : ""}（赤いマスの下の小さな文字が正解です）</p>` +
+      tableHtml(q, (k, c) => {
+        const ok = tableCellOk(c, cells[k]), v = "n" in c ? fmtAmount(parseAmount(cells[k])) : esc(cells[k] || "");
+        const right = "n" in c ? (c.n === null ? "（空欄）" : fmtAmount(c.n)) : esc(c.t);
+        return `<td class="${ok ? "" : "bad"}" style="text-align:right">${v}${ok ? "" : `<small>${right}</small>`}</td>`;
+      }).replace('class="wstable ttable"', 'class="wstable ttable rev"');
+  }
   if (type === "text") {
     const w = s => esc(q.prefix || "") + esc(s) + esc(q.suffix || "");
     return `<div class="rc ${g.ok ? "correct" : "wrong"}">あなたの答え：${a ? w(a) : "未解答"}</div>
@@ -1672,6 +1735,11 @@ function questionsFromJson(text) {
 }
 function checkQuestion(q) {
   if (q && q.type === "typing") return typeof q.text === "string" && q.text.trim() ? null : "速度問題の本文（text）がありません。";
+  if (q && q.type === "table") {
+    if (!Array.isArray(q.rows) || !q.rows.length || !q.rows.every(Array.isArray)) return "表のマス（rows）がありません。";
+    if (!tableCells(q).length) return "表に、解答するマスがありません。";
+    return null;
+  }
   if (q && q.type === "worksheet") {
     if (!Array.isArray(q.rows) || !q.rows.length) return "精算表の勘定科目（rows）がありません。";
     if (q.rows.some(r => !r.a || !Array.isArray(r.v) || r.v.length !== 8)) return "精算表の各行には、勘定科目と8つの欄（v）が必要です。";
@@ -1757,6 +1825,7 @@ function renderPreview() {
     const correct = q => qType(q) === "journal" ? { debit: q.debit.map(r => ({ a: r.a, n: String(r.n) })), credit: q.credit.map(r => ({ a: r.a, n: String(r.n) })) }
       : qType(q) === "calc" ? fmtAmount(q.answer)
       : qType(q) === "worksheet" ? { cells: Object.fromEntries(q.rows.flatMap((r, i) => [2, 3, 4, 5, 6, 7].map(c => [i + "-" + c, r.v[c] === null ? "" : String(r.v[c])]))) }
+      : qType(q) === "table" ? { cells: Object.fromEntries(tableCells(q).map(({ k, spec }) => [k, "n" in spec ? (spec.n === null ? "" : String(spec.n)) : spec.t])) }
       : q.answer;
     document.getElementById("preview").innerHTML = `
       <div class="pv ${ok ? "ok" : "ng"}">
