@@ -140,6 +140,10 @@
   .ttable { min-width: 560px; }
   .ttable td.blank { background: #fafbfc; }
   .ttable .ans.acc { min-width: 110px; }
+  /* 列の多い表（商品有高帳など）でも、なるべく横に収まるように小さめにする */
+  .ttable .ans.amt { min-width: 56px; padding: 3px 4px; font-size: 13px; }
+  .ttable th { font-size: 12px; }
+  .ttable th.acct { font-size: 13px; padding: 3px 6px; }
   .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
   .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
   .bitem.filled { border-color: #9dd3b4; background: #f5fbf7; }
@@ -265,7 +269,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
 <script>
 // アプリの版。更新して GitHub に送るたびに変える（古い画面が残っているブラウザは、開いたときに自動で読み込み直す）
-const APP_VERSION = "2026-12-01b";
+const APP_VERSION = "2026-12-01c";
 // 検定一覧・勘定科目も、版ごとに読み込み直す
 document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script>`);
 </script>
