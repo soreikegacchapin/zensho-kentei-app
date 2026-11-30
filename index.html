@@ -783,7 +783,12 @@ function gradeQuestion(q, a) {
   if (type === "text") {
     // 全角・半角の違い、空白・中点（・）・数字のカンマは区別しない。解答用紙に印刷されている文字（suffix）まで書いても正解にする
     const norm = s => String(s || "").normalize("NFKC").replace(/[\s・･,，]/g, "");
-    const t = norm(a), ok = !!t && [q.answer, ...(q.alts || [])].some(x => t === norm(x) || t === norm((q.prefix || "") + x + (q.suffix || "")));
+    // 印刷部分の一部まで書いた場合（「特別法優先の原則」＝印刷「の原則（主義）」の途中まで）も正解にする
+    const pre = norm(q.prefix), suf = norm(q.suffix);
+    const t = norm(a), ok = !!t && [q.answer, ...(q.alts || [])].some(x => {
+      const c = norm(x), body = pre && t.startsWith(pre) ? t.slice(pre.length) : t;
+      return body === c || (body.startsWith(c) && suf.startsWith(body.slice(c.length)));
+    });
     return { earned: ok ? points : 0, points, ok };
   }
   if (type === "journal") {
