@@ -223,7 +223,7 @@
   .mark.o { background: var(--ok); }
   .mark.x { background: var(--ng); }
   .ritem .sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-  .ritem .ans { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .ritem summary .ans { width: auto; padding: 0; border: none; background: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .ritem .body { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
   .rc { padding: 6px 10px; border-radius: 6px; margin: 4px 0; font-size: 15px; }
   .rc.correct { background: var(--ok-soft); }
@@ -269,7 +269,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
 <script>
 // アプリの版。更新して GitHub に送るたびに変える（古い画面が残っているブラウザは、開いたときに自動で読み込み直す）
-const APP_VERSION = "2026-12-01c";
+const APP_VERSION = "2026-12-24a";
 // 検定一覧・勘定科目も、版ごとに読み込み直す
 document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script>`);
 </script>
@@ -470,19 +470,51 @@ function showDivisions(exam) {
 }
 
 // ---------- 問題の選択（級・部門に読み込まれている問題の一覧） ----------
-function showLevels(exam) {
-  const unit = exam;
+// 名前が「模擬試験」で始まる問題セットは「模擬問題」、それ以外は「過去問・練習問題」として分けて選ぶ
+function isMock(level) { return /^模擬試験/.test(level.name); }
+function setNumber(name) { const m = name.normalize("NFKC").match(/第\s*(\d+)\s*回/); return m ? Number(m[1]) : 9999; }
+
+// 過去問と模擬問題の両方がある級・部門：どちらを学習するかを選ぶ
+function showKinds(unit, past, mocks) {
   app.innerHTML = `
     <div class="card">
       <p class="muted" style="margin:0 0 4px">${esc(unit.name)}</p>
-      <h2>問題を選んでください</h2>
-      <div class="grid" id="levelGrid"></div>
+      <h2>学習する問題の種類を選んでください</h2>
+      <div class="grid" id="kindGrid"></div>
       <p style="margin:20px 0 0"><button class="btn" id="back">← ${unit.level ? "級・部門" : "検定"}の選択に戻る</button></p>
     </div>`;
+  const grid = document.getElementById("kindGrid");
+  [["past", "過去問・練習問題", "検定で実際に出題された問題などを解きます。", past],
+   ["mock", "模擬問題", "本番と同じ構成の模擬試験を、1回分ずつ解きます。", mocks]].forEach(([kind, name, desc, levels]) => {
+    const done = levels.filter(l => recordsOf(myRecords, unit.id, l.name).length).length;
+    const b = document.createElement("button");
+    b.className = "pick big";
+    b.innerHTML = `<span class="t">${name}</span><span class="s">${desc}</span><span class="s">${levels.length}種類　学習済み：${done}種類</span>`;
+    b.onclick = () => showLevels(unit, kind);
+    grid.appendChild(b);
+  });
+  document.getElementById("back").onclick = () => unit.level ? showDivisions(unit.exam) : showExams();
+}
+
+function showLevels(exam, kind) {
+  const unit = exam;
+  let levels = readyLevels(unit);
+  const mocks = levels.filter(isMock).sort((a, b) => setNumber(a.name) - setNumber(b.name)), past = levels.filter(l => !isMock(l));
+  const both = mocks.length > 0 && past.length > 0;
+  if (both && !kind) { showKinds(unit, past, mocks); return; }
+  if (both) levels = kind === "mock" ? mocks : past;
+  else if (mocks.length) levels = mocks;
+  app.innerHTML = `
+    <div class="card">
+      <p class="muted" style="margin:0 0 4px">${esc(unit.name)}${both ? "　" + (kind === "mock" ? "模擬問題" : "過去問・練習問題") : ""}</p>
+      <h2>問題を選んでください</h2>
+      <div class="grid" id="levelGrid"></div>
+      <p style="margin:20px 0 0"><button class="btn" id="back">← ${both ? "問題の種類" : unit.level ? "級・部門" : "検定"}の選択に戻る</button></p>
+    </div>`;
   const grid = document.getElementById("levelGrid");
-  const levels = readyLevels(unit);
   // CBT方式の練習：読み込まれている4択問題を合わせて、問題番号ごとにどれか1つをランダムに出題する
-  const choiceLevels = levels.filter(l => !l.typing);
+  // 模擬試験は回によって問題の構成が違うので、ランダム出題には混ぜない
+  const choiceLevels = levels.filter(l => !l.typing && !isMock(l));
   if (choiceLevels.length >= 2) levels.unshift(randomLevel(unit, choiceLevels));
   levels.forEach(level => {
     const recs = recordsOf(myRecords, exam.id, level.name);
@@ -498,24 +530,25 @@ function showLevels(exam) {
     b.onclick = () => showIntro(exam, level);
     grid.appendChild(b);
   });
-  document.getElementById("back").onclick = () => unit.level ? showDivisions(unit.exam) : showExams();
+  document.getElementById("back").onclick = () => both ? showLevels(unit) : unit.level ? showDivisions(unit.exam) : showExams();
 }
 
 // ---------- 試験の案内 ----------
 function showIntro(exam, level) {
   if (level.typing) { showTypingIntro(exam, level); return; }
+  const boki = exam.exam && exam.exam.id === "boki";   // 簿記は選択問題のほかに、仕訳・計算・表の問題がある
   app.innerHTML = `
     <div class="card intro">
       <h2>${esc(level.name)}（${esc(exam.name)}）のご案内</h2>
       <p class="notice">※開始する前に、下の注意事項を必ず読んでください。</p>
       <dl>
         <dt>試験時間</dt><dd>${level.timeLimit}分</dd>
-        <dt>問題数</dt><dd>${level.questionCount}問（4択）</dd>
+        <dt>問題数</dt><dd>${level.questionCount}問${boki ? "" : "（4択）"}</dd>
         <dt>合格の目安</dt><dd>${level.passScore}点以上</dd>
       </dl>
       <p style="margin:0">【注意事項】</p>
       <ol>
-        <li>各問題について、ア〜エの4つの選択肢から1つを選んでください。</li>
+        <li>${boki ? "左の問題を読んで、右の解答欄に答えを入力するか、選択肢から1つを選んでください。" : "各問題について、ア〜エの4つの選択肢から1つを選んでください。"}</li>
         <li>次の問題に進んだり前の問題に戻ったりするときは、画面下の「＞」「＜」ボタンを押してください。</li>
         <li>「問題一覧」ボタンを押すと、解答状況の確認や、各問題への移動ができます。</li>
         <li>すべての問題に解答したら、「終了」ボタンを押してください。確認のあと、解答が送信されて採点されます。</li>
@@ -529,7 +562,7 @@ function showIntro(exam, level) {
         <button class="btn primary" id="start" style="min-width:140px">開始</button>
       </div>
     </div>`;
-  document.getElementById("back").onclick = () => showLevels(exam);
+  document.getElementById("back").onclick = () => showLevels(exam, isMock(level) ? "mock" : "past");
   document.getElementById("start").onclick = () =>
     document.getElementById("showGuide").checked ? showGuide(exam, level) : startQuiz(exam, level);
 }
@@ -757,6 +790,7 @@ function tableCells(q) {   // 解答するマスの一覧 [{ k:"行-列", spec }
   return out;
 }
 function tableCellOk(spec, v) {
+  if (spec.t === null) return !String(v || "").trim();   // 文字を書かずに空けておくマス
   if ("n" in spec) { const x = parseAmount(v); return spec.n === null ? (x === null || x === 0) : x === spec.n; }
   const norm = s => String(s || "").normalize("NFKC").replace(/[\s・･]/g, "");
   return !!norm(v) && [spec.t, ...(spec.alts || [])].some(t => norm(t) === norm(v));
@@ -833,7 +867,7 @@ function gradeQuestion(q, a) {
     const cells = (a && a.cells) || {};
     let need = 0, right = 0, extra = 0;
     tableCells(q).forEach(({ k, spec }) => {
-      const empty = "n" in spec && spec.n === null;
+      const empty = spec.n === null || spec.t === null;
       if (empty) { if (!tableCellOk(spec, cells[k])) extra++; }
       else { need++; if (tableCellOk(spec, cells[k])) right++; }
     });
@@ -891,7 +925,11 @@ function answerFormHtml(q, a) {
     const n = Math.max(3, (q.debit || []).length + 1, (q.credit || []).length + 1);
     const row = (side, i) => {
       const r = ((a && a[side]) || [])[i] || {};
-      return `<td><input class="ans acc" data-k="${side}-${i}-a" list="acctList" autocomplete="off" value="${esc(r.a || "")}"></td>
+      // 問題に勘定科目の選択肢（accounts）があれば、記号つきの一覧から選ぶ
+      const acc = q.accounts
+        ? `<select class="ans acc" data-k="${side}-${i}-a"><option value=""></option>${q.accounts.map((x, k) => `<option value="${esc(x)}"${r.a === x ? " selected" : ""}>${KANA[k]}．${esc(x)}</option>`).join("")}</select>`
+        : `<input class="ans acc" data-k="${side}-${i}-a" list="acctList" autocomplete="off" value="${esc(r.a || "")}">`;
+      return `<td>${acc}</td>
         <td>${amountInput(side + "-" + i + "-n", r.n)}</td>`;
     };
     return `<table class="jtable">
@@ -899,7 +937,7 @@ function answerFormHtml(q, a) {
       <tr class="sub"><th>勘定科目</th><th>金　額</th><th>勘定科目</th><th>金　額</th></tr>
       ${Array.from({ length: n }, (_, i) => `<tr>${row("debit", i)}${row("credit", i)}</tr>`).join("")}
     </table>
-    <p class="muted">勘定科目は入力すると候補が出ます。使わない行は空けておいてください。</p>`;
+    <p class="muted">${q.accounts ? "勘定科目は一覧から選んでください。" : "勘定科目は入力すると候補が出ます。"}使わない行は空けておいてください。</p>`;
   }
   // 精算表
   const cells = (a && a.cells) || {};
@@ -956,7 +994,7 @@ function answerReviewHtml(q, a, g) {
     return `<p class="muted">正しく入れたマス：${g.right} / ${g.need}${g.extra ? `　空けるべきマスへの記入：${g.extra}` : ""}（赤いマスの下の小さな文字が正解です）</p>` +
       tableHtml(q, (k, c) => {
         const ok = tableCellOk(c, cells[k]), v = "n" in c ? fmtAmount(parseAmount(cells[k])) : esc(cells[k] || "");
-        const right = "n" in c ? (c.n === null ? "（空欄）" : fmtAmount(c.n)) : esc(c.t);
+        const right = "n" in c ? (c.n === null ? "（空欄）" : fmtAmount(c.n)) : c.t === null ? "（空欄）" : esc(c.t);
         return `<td class="${ok ? "" : "bad"}" style="text-align:right">${v}${ok ? "" : `<small>${right}</small>`}</td>`;
       }).replace('class="wstable ttable"', 'class="wstable ttable rev"');
   }
