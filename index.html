@@ -144,6 +144,35 @@
   .ttable .ans.amt { min-width: 56px; padding: 3px 4px; font-size: 13px; }
   .ttable th { font-size: 12px; }
   .ttable th.acct { font-size: 13px; padding: 3px 6px; }
+  /* CBT形式：大問ごとの画面と、解答用紙への直接入力 */
+  .cbt .pane { background: #fff8de; border: 1px solid #e6dcb4; border-radius: 8px; padding: 12px; overflow: auto; }
+  .cbt .qleft { border-right: none; }
+  @media (min-width: 861px) { .cbt .qsplit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); } .cbt .qsplit .pane { max-height: calc(100vh - 275px); min-height: 360px; } }
+  .figs img { display: block; width: calc(100% * var(--z, 1)); max-width: none; height: auto; margin-bottom: 8px; mix-blend-mode: multiply; }
+  .sheetwrap { overflow-x: auto; margin-bottom: 14px; }
+  .sheet { position: relative; width: calc(clamp(var(--w) * 1.05px, 100%, var(--w) * 1.3px) * var(--z, 1)); }
+  .sheet img { display: block; width: 100%; height: auto; mix-blend-mode: multiply; }
+  .sheet .ans, .sheet .sc { position: absolute; box-sizing: border-box; margin: 0; padding: 0 3px; border: 1px solid #b9c3cf; border-radius: 2px; min-width: 0; max-width: none;
+    font-size: calc(12.5px * var(--z, 1)); line-height: 1.2; background: #fff; }
+  .sheet select.ans { padding: 0; }
+  .sheet .sc { display: flex; align-items: center; justify-content: flex-end; white-space: nowrap; overflow: hidden; border-color: #9dd3b4; background: var(--ok-soft); }
+  .sheet .sc.t { justify-content: center; }
+  .sheet .sc.bad { border-color: #e8a3a3; background: var(--ng-soft); color: var(--ng); font-weight: bold; }
+  .sheet .sc .my, .showmy .sheet .sc .ca { display: none; }
+  .showmy .sheet .sc .my { display: inline; }
+  .zoom { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 8px; }
+  .jone { margin-bottom: 22px; }
+  .jone .jtable { background: #fff; max-width: 720px; }
+  .jone .jtable th { background: #fdf3cd; }
+  .pnav { display: flex; gap: 6px; flex-wrap: wrap; }
+  .navbar .pnav .btn { min-width: 42px; padding: 8px 10px; }
+  @media (max-width: 860px) {
+    .cbt .figs { max-height: 55vh; } .cbt .figs img { min-width: 520px; }
+    .cbt ~ .navbar { gap: 8px; padding: 8px; } .cbt ~ .navbar .btn { min-width: 64px; padding: 6px 8px; font-size: 14px; }
+    .cbt ~ .navbar .pnav { order: -1; width: 100%; justify-content: center; } .cbt ~ .navbar .pnav .btn { min-width: 38px; }
+  }
+  .pnav .btn.cur { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .pnav .btn.done:not(.cur) { background: var(--primary-soft); border-color: #9dbbf0; }
   .bitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; background: #fcfdfe; }
   .bcheck { display: block; font-weight: bold; margin-bottom: 6px; }
   .bitem.filled { border-color: #9dd3b4; background: #f5fbf7; }
@@ -279,9 +308,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
 <script>
 // アプリの版。更新して GitHub に送るたびに変える（古い画面が残っているブラウザは、開いたときに自動で読み込み直す）
-const APP_VERSION = "2026-12-27a";
+const APP_VERSION = "2027-01-01a";
 // 検定一覧・勘定科目も、版ごとに読み込み直す
-document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script><script src="data/tips.js?v=${APP_VERSION}"><\/script>`);
+document.write(`<script src="data/exams.js?v=${APP_VERSION}"><\/script><script src="data/accounts.js?v=${APP_VERSION}"><\/script><script src="data/tips.js?v=${APP_VERSION}"><\/script><script src="data/boki-cbt.js?v=${APP_VERSION}"><\/script>`);
 </script>
 <script>
 "use strict";
@@ -482,6 +511,7 @@ function showDivisions(exam) {
 // ---------- 問題の選択（級・部門に読み込まれている問題の一覧） ----------
 // 名前が「模擬試験」で始まる問題セットは「模擬問題」、それ以外は「過去問・練習問題」として分けて選ぶ
 function isMock(level) { return /^模擬試験/.test(level.name); }
+function isCbtSet(level) { return /CBT形式$/.test(level.name); }   // 過去問PDFから大問ごとに変換した問題
 function setNumber(name) { const m = name.normalize("NFKC").match(/第\s*(\d+)\s*回/); return m ? Number(m[1]) : 9999; }
 
 // 過去問と模擬問題の両方がある級・部門：どちらを学習するかを選ぶ
@@ -524,7 +554,7 @@ function showLevels(exam, kind) {
   const grid = document.getElementById("levelGrid");
   // CBT方式の練習：読み込まれている4択問題を合わせて、問題番号ごとにどれか1つをランダムに出題する
   // 模擬試験は回によって問題の構成が違うので、ランダム出題には混ぜない
-  const choiceLevels = levels.filter(l => !l.typing && !isMock(l));
+  const choiceLevels = levels.filter(l => !l.typing && !isMock(l) && !isCbtSet(l));   // 大問ごとのCBT形式も、番号ごとに混ぜられないので除く
   if (choiceLevels.length >= 2) levels.unshift(randomLevel(unit, choiceLevels));
   levels.forEach(level => {
     const recs = recordsOf(myRecords, exam.id, level.name);
@@ -639,7 +669,7 @@ async function startQuiz(exam, level, practice) {
   try {
     if (level.random) {
       // 問題番号ごとに、その番号の問題があるセットからどれか1つを選ぶ（問題の構成は本番と同じまま、組み合わせが毎回変わる）
-      const sets = await Promise.all(level.setIds.map(loadSet));
+      const sets = (await Promise.all(level.setIds.map(loadSet))).filter(s => !s.some(q => q.part));
       const len = Math.max(...sets.map(s => s.length));
       picked = [];
       for (let i = 0; i < len && picked.length < level.questionCount; i++) {
@@ -650,7 +680,7 @@ async function startQuiz(exam, level, practice) {
       const all = await loadSet(level.setId);
       // 出題数が問題数より少ないときは、問題の順番を保ったまま無作為に選ぶ
       let idx = all.map((q, i) => i);
-      if (level.questionCount < all.length) {
+      if (level.questionCount < all.length && !all.some(q => q.part)) {
         for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
         idx = idx.slice(0, level.questionCount).sort((a, b) => a - b);
       }
@@ -660,6 +690,8 @@ async function startQuiz(exam, level, practice) {
     showError("問題を読み込めませんでした。（" + (ex.message || ex) + "）", () => startQuiz(exam, level, practice)); return;
   }
   const questions = picked.map((q, i) => Object.assign({}, q, { no: i + 1 }));
+  // 大問の図（figs）は、その大問の最初の問題にだけ保存してある
+  questions.forEach(q => { if (q.part && !q.figs) q.figs = (questions.find(x => x.part === q.part && x.figs) || {}).figs; });
   session = {
     exam, level, questions,
     answers: new Array(questions.length).fill(null),
@@ -694,9 +726,10 @@ function tick() {
 
 // 解答した問題の数（1問ずつ答え合わせのときは、答え合わせをした問題の数）
 function answeredCount() { return session.questions.filter((q, i) => session.practice ? session.checked[i] : isAnswered(q, session.answers[i])).length; }
-function countText() { return `${session.cur + 1} / ${session.questions.length}　${session.practice ? "答え合わせ" : "解答"}済み ${answeredCount()}問`; }
+function countText() { const q = session.questions[session.cur]; return (q.part && !session.practice) ? `解答済み ${answeredCount()} / ${session.questions.length}` : `${session.cur + 1} / ${session.questions.length}　${session.practice ? "答え合わせ" : "解答"}済み ${answeredCount()}問`; }
 
 function renderQuestion() {
+  if (session.questions[session.cur].part && !session.practice) { renderPart(); return; }
   const { questions, answers, cur } = session;
   const q = questions[cur];
   const answered = answeredCount();
@@ -769,6 +802,60 @@ function renderQuestion() {
 }
 
 // 1問ずつ答え合わせ：左に問題、右に解答欄（答え合わせのあとは、正解・解説・大事なポイント）
+// CBT形式（全商のCBT体験版と同じ並び）：大問ごとに1画面。左に問題、右に解答用紙を表示する
+function renderPart() {
+  const { questions, answers } = session;
+  const no = questions[session.cur].part, parts = [...new Set(questions.map(q => q.part))], at = parts.indexOf(no);
+  session.cur = questions.findIndex(q => q.part === no);
+  const idx = questions.map((q, i) => i).filter(i => questions[i].part === no);
+  const figs = questions[session.cur].figs || [];
+  const onlyJournal = idx.every(i => qType(questions[i]) === "journal");
+  const done = p => questions.every((q, i) => q.part !== p || isAnswered(q, answers[i]));
+  let lastHead = "";
+  const right = idx.map(i => {
+    const q = questions[i], form = answerFormHtml(q, answers[i]);
+    if (qType(q) !== "journal") return `<div data-q="${i}">${form}</div>`;
+    const [head, ...rest] = q.q.split("\n"), h = head.replace(/^【.*?】/, "");
+    const first = h !== lastHead; lastHead = h;
+    return `${first ? `<p style="margin:0 0 12px">${esc(q.label ? q.label + "　" : "")}${esc(onlyJournal ? "下記の取引の仕訳を示しなさい。ただし，勘定科目はもっとも適当なものを選び，金額は入力しなさい。" : "仕訳の解答欄")}</p>` : ""}
+      <div class="jone" data-q="${i}"><p class="qtext" style="margin:0 0 6px">${esc(onlyJournal ? rest.join("\n") : rest.join("").slice(0, 2))}</p>${form}</div>`;
+  }).join("");
+  const z = session.zoom || 1;
+  app.innerHTML = `
+    <div class="card wide cbt" style="--z:${z}">
+      <div class="qhead"><span class="no">第${no}問</span>
+        <span class="muted" id="ansCount">${countText()}</span><span class="timer" id="timer"></span></div>
+      <div class="progress"><div id="ansBar" style="width:${answeredCount() / questions.length * 100}%"></div></div>
+      <div class="zoom"><button class="btn small" data-z="0.15">＋ 拡大</button><button class="btn small" data-z="-0.15">－ 縮小</button><button class="btn small" data-z="0">元の大きさ</button></div>
+      ${onlyJournal ? `<div class="pane qright">${right}</div>` : `<div class="qsplit"><div class="qleft pane figs">${figs.map((f, k) => `<img src="${esc(f)}" alt="第${no}問の問題 ${k + 1}枚目">`).join("")}</div><div class="qright pane">${right}</div></div>`}
+    </div>
+    <div class="navbar" style="flex-wrap:wrap">
+      <button class="btn" id="prev" ${at === 0 ? "disabled" : ""}>＜ 前へ</button>
+      <span class="pnav">${parts.map(p => `<button class="btn ${p === no ? "cur" : ""} ${done(p) ? "done" : ""}" data-p="${p}" aria-label="第${p}問">${p}</button>`).join("")}</span>
+      <button class="btn primary" id="grade">終了</button>
+      <button class="btn" id="next" ${at === parts.length - 1 ? "disabled" : ""}>次へ ＞</button>
+    </div>
+    <datalist id="acctList">${accountsFor(session.exam).map(a => `<option value="${esc(a)}">`).join("")}</datalist>`;
+  document.querySelectorAll("[data-q]").forEach(el => bindAnswerForm(questions[+el.dataset.q], +el.dataset.q, el));
+  const go = p => { session.cur = questions.findIndex(q => q.part === p); renderQuestion(); };
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => go(+b.dataset.p));
+  document.querySelectorAll("[data-z]").forEach(b => b.onclick = () => {
+    const d = Number(b.dataset.z); session.zoom = d ? Math.min(2, Math.max(0.7, (session.zoom || 1) + d)) : 1;
+    document.querySelector(".cbt").style.setProperty("--z", session.zoom);
+  });
+  document.getElementById("prev").onclick = () => go(parts[at - 1]);
+  document.getElementById("next").onclick = () => go(parts[at + 1]);
+  document.getElementById("grade").onclick = confirmGrade;
+  tick();
+  window.scrollTo(0, 0);
+}
+// 解答用紙の画像に、マスを重ねて表示する（マスの位置は画像に対する割合）
+function sheetHtml(q, cellHtml) {
+  const s = q.sheet, p = (v, all) => (v / all * 100).toFixed(2) + "%";
+  return `<div class="sheetwrap"><div class="sheet" style="--w:${Number(s.w)}"><img src="${esc(s.img)}" alt="解答用紙">${s.cells.map((c, k) =>
+    cellHtml(c, k, `style="left:${p(c.x, s.w)};top:${p(c.y, s.h)};width:${p(c.w, s.w)};height:${p(c.h, s.h)}"`)).join("")}</div></div>`;
+}
+
 function practiceNotes(q) {
   return `${q.exp ? `<div class="exp"><b>解説</b><br>${esc(q.exp)}</div>` : ""}<div class="tip point"><b>大事なポイント</b><br>${esc(bokiTip(q).point)}</div>`;
 }
@@ -820,6 +907,7 @@ function renderPractice(q, head, nav) {
 
 function questionBody(q) {
   let h = `<div class="qtext">${esc(q.q)}</div>`;
+  if (q.figs && qType(q) === "sheet") h += `<div class="figs">${q.figs.map(f => `<img src="${esc(f)}" alt="問題">`).join("")}</div>`;
   if (q.box) h += `<div class="box">${esc(q.box)}</div>`;
   if (q.img) h += `<div class="fig"><img src="${esc(q.img)}" alt="問${q.no}の図"></div>`;
   if (q.items) h += `<ul class="items">${q.items.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`;
@@ -887,7 +975,7 @@ function tableCellOk(spec, v) {
   const norm = s => String(s || "").normalize("NFKC").replace(/[\s・･]/g, "");
   return !!norm(v) && [spec.t, ...(spec.alts || [])].some(t => norm(t) === norm(v));
 }
-const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表", text: "記述", table: "表" };
+const TYPE_LABEL = { choice: "選択", journal: "仕訳", calc: "計算", worksheet: "精算表", text: "記述", table: "表", sheet: "解答用紙" };
 const WS_HEAD = ["試算表", "整理記入", "損益計算書", "貸借対照表"];
 function qType(q) { return q.type || "choice"; }
 
@@ -914,7 +1002,7 @@ function isAnswered(q, a) {
     case "choice": return true;
     case "calc": case "text": return String(a).trim() !== "";
     case "journal": return ["debit", "credit"].some(s => (a[s] || []).some(r => (r.a || "").trim() || (r.n || "").trim()));
-    case "worksheet": case "table": return Object.values(a.cells || {}).some(v => String(v).trim());
+    case "worksheet": case "table": case "sheet": return Object.values(a.cells || {}).some(v => String(v).trim());
   }
   return false;
 }
@@ -954,6 +1042,12 @@ function gradeQuestion(q, a) {
   if (type === "journal") {
     const ok = !!a && sameSide(journalSide(q.debit), journalSide(a.debit)) && sameSide(journalSide(q.credit), journalSide(a.credit));
     return { earned: ok ? points : 0, points, ok };
+  }
+  if (type === "sheet") {
+    // 解答用紙：正しく入れたマスの割合で部分点
+    const cells = (a && a.cells) || {}, all = q.sheet.cells;
+    const right = all.filter((c, k) => tableCellOk(c, cells[k])).length;
+    return { earned: points * right / all.length, points, ok: right === all.length, right, need: all.length, extra: 0 };
   }
   if (type === "table") {
     const cells = (a && a.cells) || {};
@@ -996,6 +1090,12 @@ function tableHtml(q, cellHtml) {
 }
 function answerFormHtml(q, a) {
   const type = qType(q);
+  if (type === "sheet") {
+    const cells = (a && a.cells) || {};
+    return sheetHtml(q, (c, k, at) => c.opts
+      ? `<select class="ans" data-k="${k}" ${at} aria-label="解答欄${k + 1}"><option value=""></option>${c.opts.map(o => `<option value="${esc(o)}"${cells[k] === o ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+      : `<input class="ans ${"n" in c ? "amt" : ""}" data-k="${k}" ${at} aria-label="解答欄${k + 1}" ${"n" in c ? 'inputmode="numeric"' : ""} autocomplete="off" value="${esc(cells[k] || "")}">`);
+  }
   if (type === "table") {
     const cells = (a && a.cells) || {};
     return tableHtml(q, (k, c) => "n" in c
@@ -1014,7 +1114,7 @@ function answerFormHtml(q, a) {
       <p class="muted">数字で入力してください（カンマはあってもなくてもかまいません）。</p></div>`;
   }
   if (type === "journal") {
-    const n = Math.max(3, (q.debit || []).length + 1, (q.credit || []).length + 1);
+    const n = Math.max(q.part ? 4 : 3, (q.debit || []).length + 1, (q.credit || []).length + 1);
     const row = (side, i) => {
       const r = ((a && a[side]) || [])[i] || {};
       // 問題に勘定科目の選択肢（accounts）があれば、記号つきの一覧から選ぶ
@@ -1044,11 +1144,11 @@ function answerFormHtml(q, a) {
   <p class="muted">金額のない欄は空けておいてください。合計の行は自動で計算されます。</p>`;
 }
 
-function bindAnswerForm(q, cur) {
+function bindAnswerForm(q, cur, root = document.querySelector(".qright")) {
   const type = qType(q);
   const read = () => {
     const vals = {};
-    document.querySelectorAll(".qright .ans").forEach(el => vals[el.dataset.k] = el.value);
+    root.querySelectorAll(".ans").forEach(el => vals[el.dataset.k] = el.value);
     if (type === "calc" || type === "text") return vals.v;
     if (type === "journal") {
       const side = s => Object.keys(vals).filter(k => k.startsWith(s + "-") && k.endsWith("-a"))
@@ -1064,7 +1164,7 @@ function bindAnswerForm(q, cur) {
       document.getElementById("wsTot" + c).textContent = sum ? fmtAmount(sum) : "";
     }
   };
-  document.querySelectorAll(".qright .ans").forEach(el => {
+  root.querySelectorAll(".ans").forEach(el => {
     el.addEventListener("input", () => {
       session.answers[cur] = read();
       const n = answeredCount();
@@ -1081,6 +1181,12 @@ function bindAnswerForm(q, cur) {
 // 結果画面：自分の解答と正解
 function answerReviewHtml(q, a, g) {
   const type = qType(q);
+  if (type === "sheet") {
+    const cells = (a && a.cells) || {}, show = (c, v) => "n" in c && parseAmount(v) !== null ? fmtAmount(parseAmount(v)) : String(v || "");
+    return `<div><p class="muted">正しく入れたマス：${g.right} / ${g.need}（赤いマスは間違い・未解答で、正解を表示しています）
+      <label style="margin-left:10px"><input type="checkbox" onchange="this.closest('div').classList.toggle('showmy', this.checked)"> 自分の解答を表示する</label></p>` +
+      sheetHtml(q, (c, k, at) => `<span class="sc ${"n" in c ? "" : "t"} ${tableCellOk(c, cells[k]) ? "" : "bad"}" ${at}><span class="ca">${esc(show(c, "n" in c ? c.n : c.t))}</span><span class="my">${esc(show(c, cells[k]))}</span></span>`) + "</div>";
+  }
   if (type === "table") {
     const cells = (a && a.cells) || {};
     return `<p class="muted">正しく入れたマス：${g.right} / ${g.need}${g.extra ? `　空けるべきマスへの記入：${g.extra}` : ""}（赤いマスの下の小さな文字が正解です）</p>` +
@@ -1179,7 +1285,7 @@ function showResult(exam, level, questions, answers, result, count) {
       ${result.practice ? `<div class="score"><span class="pt">${result.correct} / ${result.total}問 正解</span><span>答え合わせをした問題：${result.total}問（全${result.all}問）</span></div>
       <p class="muted" style="margin:8px 0 0">1問ずつ答え合わせの結果は、学習記録には保存されません。各問題を押すと、自分の解答・解説・大事なポイントを確認できます。</p>` : `<div class="score">
         <span class="pt">${result.score}点</span>
-        <span>${result.correct} / ${result.total}問 正解${questions.some(q => qType(q) === "worksheet") ? "（精算表は部分点あり）" : ""}</span>
+        <span>${result.correct} / ${result.total}問 正解${questions.some(q => qType(q) === "worksheet") ? "（精算表は部分点あり）" : questions.some(q => qType(q) === "sheet") ? "（解答用紙の問題は部分点あり）" : ""}</span>
         <span class="${passed ? "pass" : "fail"}">${passed ? "合格ライン到達！" : "合格ライン（" + level.passScore + "点）まであと" + (level.passScore - result.score) + "点"}</span>
       </div>
       <p class="muted" style="margin:8px 0 0">この結果は学習記録に保存されました。各問題を押すと、問題・自分の解答・解説が表示されます。</p>`}
@@ -1689,13 +1795,12 @@ async function showImport(reload) {
       <div id="pPreview"></div>
     </div>
     <div class="card">
-      <h2>全商の過去問から読み込む（簿記実務検定 仕訳問題）</h2>
-      <p class="muted" style="margin-top:0">問題PDFから仕訳の問題文と勘定科目を、解答PDFから正解を自動で読み取ります。保存する前に、内容を確認してください。</p>
+      <h2>全商の過去問から読み込む（簿記実務検定）</h2>
+      <p class="muted" style="margin-top:0">過去問のPDFを、全商のCBT体験版と同じ形式（大問ごとの画面で、左に問題、右に解答用紙。勘定科目や摘要は一覧から選び、金額は入力）に変換します。仕訳・帳簿・伝票・決算まで、すべての大問が対象です。</p>
       <ol class="steps">
-        <li>回と級を選び、「問題PDFを開く」「解答PDFを開く」で、PDFをパソコンに保存します。</li>
-        <li>「保存した問題PDFを選ぶ」で問題PDFを選ぶと、仕訳の問題が一覧になります。</li>
-        <li>続けて「保存した解答PDFを選ぶ」で解答PDFを選ぶと、各問題に正解（勘定科目と金額）が入ります。</li>
-        <li>問題文と正解を確認し、違っていれば直して、「保存する」を押します。</li>
+        <li>回と級を選び、「問題PDFを開く」「解答PDFを開く」で、2つのPDFをパソコンに保存します。</li>
+        <li>「問題PDFを選ぶ」「解答PDFを選ぶ」で、保存したPDFを選びます。2つそろうと、自動で変換が始まります。</li>
+        <li>入力欄の位置と正解を確認し、違っていれば直して、「保存する」を押します。</li>
       </ol>
       <div class="form">
         <label>回<select id="bRound">${BOKI_PAST.map(([r]) => `<option value="${r}">第${r}回</option>`).join("")}</select></label>
@@ -1705,9 +1810,16 @@ async function showImport(reload) {
       <p style="margin:0 0 12px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" id="bOpenQ">問題PDFを開く</button>
         <button class="btn" id="bOpenA">解答PDFを開く</button>
-        <label class="btn filebtn">保存した問題PDFを選ぶ<input id="bFile" type="file" accept=".pdf,application/pdf"></label>
+        <label class="btn primary filebtn">問題PDFを選ぶ<input id="cFileQ" type="file" accept=".pdf,application/pdf"></label>
+        <label class="btn primary filebtn">解答PDFを選ぶ<input id="cFileA" type="file" accept=".pdf,application/pdf"></label>
       </p>
-      <div id="bPreview"></div>
+      <div id="cStatus"></div>
+      <div id="cPreview"></div>
+      <details style="margin-top:16px"><summary class="muted" style="cursor:pointer">仕訳の問題だけを、1問ずつの形式で読み込む（これまでの方法）</summary>
+        <p class="muted">問題PDFを選ぶと仕訳の問題が一覧になります。続けて解答PDFを選ぶと、正解が入ります。第91回以前など、解答PDFがない回にも使えます。</p>
+        <label class="btn filebtn">保存した問題PDFを選ぶ<input id="bFile" type="file" accept=".pdf,application/pdf"></label>
+        <div id="bPreview"></div>
+      </details>
     </div>
     <div class="card">
       <h2>全商の過去問から読み込む（商業経済検定）</h2>
@@ -1748,6 +1860,9 @@ async function showImport(reload) {
     const u = bokiPastUrl("a");
     if (u) window.open(u, "_blank", "noopener"); else alert("この回の解答PDFは、全商のサイトで公開されていません（第92回以降に公開）。");
   };
+  cbtFiles = {}; cbtImport = null;
+  document.getElementById("cFileQ").onchange = e => { if (e.target.files[0]) pickCbtFile("q", e.target.files[0]); e.target.value = ""; };
+  document.getElementById("cFileA").onchange = e => { if (e.target.files[0]) pickCbtFile("a", e.target.files[0]); e.target.value = ""; };
   document.getElementById("bFile").onchange = e => { if (e.target.files[0]) readBokiPdf(e.target.files[0]); e.target.value = ""; };
   document.getElementById("eOpen").onclick = () => window.open(ecoPastUrl(), "_blank", "noopener");
   document.getElementById("eFile").onchange = e => { if (e.target.files[0]) readEcoPdf(e.target.files[0]); e.target.value = ""; };
@@ -1870,6 +1985,13 @@ function questionsFromJson(text) {
 }
 function checkQuestion(q) {
   if (q && q.type === "typing") return typeof q.text === "string" && q.text.trim() ? null : "速度問題の本文（text）がありません。";
+  if (q && q.type === "sheet") {
+    const c = q.sheet && q.sheet.cells;
+    if (!q.sheet || !/^data:image\//.test(q.sheet.img || "") || !(q.sheet.w > 0) || !(q.sheet.h > 0)) return "解答用紙の画像がありません。";
+    if (!Array.isArray(c) || !c.length) return "解答用紙に、解答するマスがありません。";
+    if (c.some(x => typeof x.n !== "number" && !(typeof x.t === "string" && x.t.trim()))) return "解答用紙に、正解の入っていないマスがあります。";
+    return null;
+  }
   if (q && q.type === "table") {
     if (!Array.isArray(q.rows) || !q.rows.length || !q.rows.every(Array.isArray)) return "表のマス（rows）がありません。";
     if (!tableCells(q).length) return "表に、解答するマスがありません。";
@@ -1960,6 +2082,7 @@ function renderPreview() {
     const correct = q => qType(q) === "journal" ? { debit: q.debit.map(r => ({ a: r.a, n: String(r.n) })), credit: q.credit.map(r => ({ a: r.a, n: String(r.n) })) }
       : qType(q) === "calc" ? fmtAmount(q.answer)
       : qType(q) === "worksheet" ? { cells: Object.fromEntries(q.rows.flatMap((r, i) => [2, 3, 4, 5, 6, 7].map(c => [i + "-" + c, r.v[c] === null ? "" : String(r.v[c])]))) }
+      : qType(q) === "sheet" ? { cells: Object.fromEntries(q.sheet.cells.map((c, k) => [k, "n" in c ? String(c.n) : c.t])) }
       : qType(q) === "table" ? { cells: Object.fromEntries(tableCells(q).map(({ k, spec }) => [k, "n" in spec ? (spec.n === null ? "" : String(spec.n)) : spec.t])) }
       : q.answer;
     document.getElementById("preview").innerHTML = `
@@ -2265,6 +2388,16 @@ function splitAccounts(line, known) {
   return out.length ? out : null;
 }
 
+// 知らない言葉がまじった行から、知っている勘定科目と「○○支店」だけを取り出す
+function looseAccounts(s, known) {
+  const out = [];
+  for (let i = 0; i < s.length;) {
+    const hit = known.filter(a => s.startsWith(a, i)).sort((a, b) => b.length - a.length)[0] || (s.slice(i).match(/^[^支店]{2}支店/) || [])[0];
+    if (hit) { out.push(hit); i += hit.length; } else i++;
+  }
+  return out;
+}
+
 // 問題PDFから「仕訳を示しなさい」の問題（ａ．ｂ．…）と、使う勘定科目を取り出す
 function extractJournalItems(lines) {
   const known = [...new Set(Object.values(window.BOKI_ACCOUNTS || {}).flat())];
@@ -2280,8 +2413,17 @@ function extractJournalItems(lines) {
       const l = lines[j];
       if (/^[ａ-ｚ]\s*．/.test(l)) { cur = { head, text: l.replace(/^([ａ-ｚ])\s*．\s*/, "$1．"), accounts: [] }; block.push(cur); continue; }
       // 問題文の前に勘定科目が並んでいることもある
-      if (!cur) { const acc = splitAccounts(l, known); if (acc && (acc.length >= 2 || accounts.length)) { accounts = accounts.concat(acc); continue; } }
-      if (/^次の|^\d+\s*次の|^[⑴-⑽]|^\d+$|問題−|^（改ページ）$|仕訳を示しなさい/.test(l) || !cur) break;
+      if (!cur) {
+        const acc = splitAccounts(l, known);
+        if (acc && (acc.length >= 2 || accounts.length)) { accounts = accounts.concat(acc); continue; }
+        // 支店名など、登録されていない科目がまじった行は、わかる科目だけを取り出して先へ進む（「（未収入金）」のような別の呼び方の行は使わない）
+        if (j < i + 15 && !/^（改ページ）$|^[⑴-⑽]|仕訳を示しなさい/.test(l) && lines.slice(j + 1, i + 16).some(x => /^ａ\s*．/.test(x))) {
+          const s = l.replace(/\s/g, "");
+          if (!/^[（(]/.test(s) && !/[。，]/.test(s)) accounts = accounts.concat(looseAccounts(s, known));
+          continue;
+        }
+      }
+      if (/^次の|^\d+\s*次の|^[⑴-⑽]|^\d+$|問題−|^問題は次ページ|^（改ページ）$|仕訳を示しなさい/.test(l) || !cur) break;
       cur.text += l;
     }
     // 問題文のあと（問題番号の行のあと）に勘定科目が並んでいることもある
@@ -2490,6 +2632,149 @@ async function saveBokiPast() {
     });
     delete setCache[id];
     alert(`保存しました（第${round}回・仕訳${questions.length}問）。学習者がログインすると、この問題を選べるようになります。`);
+    showImport(true);
+  } catch (ex) {
+    alert("保存できませんでした。（" + (ex.message || ex) + "）");
+    btn.disabled = false; btn.textContent = "この内容で保存する";
+  }
+}
+
+// ---------- 管理者：簿記の過去問を、全商のCBT体験版と同じ形式に変換する（変換の本体は data/boki-cbt.js） ----------
+let cbtFiles = {};      // 選んだPDF { q: 問題, a: 解答 }
+let cbtImport = null;   // 変換した問題 { round, unitId, questions }
+
+async function openPdf(file) {
+  const lib = await loadPdfjs();
+  return lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + "/cmaps/", cMapPacked: true }).promise;
+}
+async function pickCbtFile(kind, file) {
+  const st = document.getElementById("cStatus"), say = (cls, html) => st.innerHTML = `<div class="pv ${cls}">${html}</div>`;
+  // ファイル名（bk_102_2_exa.pdf、bk_102_an.pdf など）から、問題と解答の取りちがえや回のちがいに気づけるようにする
+  const isAns = /_an\b|_an\./.test(file.name), isQ = /bk_\d+_(2|3|1_acc|1_cos)/.test(file.name);
+  if ((kind === "q" && isAns) || (kind === "a" && isQ)) { say("ng", `${esc(file.name)} は${isAns ? "解答" : "問題"}のPDFのようです。もう一度選んでください。`); return; }
+  cbtFiles[kind] = file;
+  document.getElementById("cPreview").innerHTML = ""; cbtImport = null;
+  const { q, a } = cbtFiles;
+  if (!q || !a) { say("ok", `${kind === "q" ? "問題" : "解答"}PDF（${esc(file.name)}）を選びました。続けて${kind === "q" ? "解答" : "問題"}PDFを選んでください。`); return; }
+  const mq = q.name.match(/bk_(\d+)_(2|3|1_acc|1_cos)/), ma = a.name.match(/bk_(\d+)_an/);
+  if (mq && ma && mq[1] !== ma[1]) { say("ng", `問題は第${mq[1]}回、解答は第${ma[1]}回のPDFです。同じ回のPDFを選んでください。`); return; }
+  const round = mq ? +mq[1] : +document.getElementById("bRound").value, grade = mq ? mq[2] : document.getElementById("bGrade").value;
+  say("ok", "PDFを変換しています…（10秒ほどかかります）");
+  try {
+    const unitId = BOKI_GRADE_UNIT[grade], known = accountsFor(unitById(unitId));
+    const res = await BokiCbt.convert(await openPdf(q), await openPdf(a), { journalItems: extractJournalItems, known });
+    buildCbt(res, { round, unitId, known });
+  } catch (ex) {
+    cbtImport = null;
+    say("ng", `変換できませんでした。（${esc(ex.message || ex)}）同じ回・同じ級の問題PDFと解答PDFを選んでいるか確認してください。`);
+  }
+}
+function buildCbt(res, { round, unitId, known }) {
+  const questions = [], notes = res.notes.slice();
+  res.parts.forEach(p => {
+    const start = questions.length;
+    p.blocks.forEach(b => {
+      if (b.kind === "sheet") { questions.push({ type: "sheet", part: p.no, label: b.label, q: `【第${p.no}問${b.label}】`, sheet: b.sheet, exp: "" }); return; }
+      b.items.forEach(({ it, ans: a, mark }) => {
+        const used = [...a.debit, ...a.credit].map(x => x.a), sum = l => l.reduce((t, x) => t + x.n, 0);
+        if (!a.debit.length || sum(a.debit) !== sum(a.credit)) notes.push(`第${p.no}問${b.label}の仕訳${mark}は、正解をうまく読み取れませんでした。解答PDFを見て直してください。`);
+        questions.push({ type: "journal", part: p.no, label: b.label, q: `【第${p.no}問${b.label}】${it.head}\n${it.text}`,
+          accounts: BokiCbt.journalAccounts(used, it.accounts, known.filter(x => !a.alts.includes(x)), it.text), debit: a.debit, credit: a.credit, exp: "" });
+      });
+    });
+    if (questions.length > start) questions[start].figs = p.figs;
+  });
+  if (!questions.length) throw new Error("解答用紙の問題が見つかりませんでした。");
+  const nos = res.parts.map(p => p.no);
+  for (let n = 1; n <= Math.max(...nos); n++) if (!nos.includes(n)) notes.push(`第${n}問を読み取れませんでした。`);
+  // 配点はPDFに書かれていないので、100点満点になるように割りふった目安を入れる
+  const weight = q => q.type === "journal" ? 4 : q.sheet.cells.length <= 4 ? 3 * q.sheet.cells.length : 6 + q.sheet.cells.length / 5;
+  const all = questions.reduce((s, q) => s + weight(q), 0);
+  questions.forEach(q => q.points = Math.max(1, Math.round(weight(q) / all * 100)));
+  const big = questions.slice().sort((a, b) => b.points - a.points)[0];
+  big.points += 100 - questions.reduce((s, q) => s + q.points, 0);
+  cbtImport = { round, unitId, questions };
+  renderCbtPreview(notes);
+}
+function renderCbtPreview(notes) {
+  const { round, unitId, questions } = cbtImport, unit = unitById(unitId);
+  const parts = [...new Set(questions.map(q => q.part))];
+  document.getElementById("cStatus").innerHTML = `<div class="pv ${notes.length ? "ng" : "ok"}">第${round}回 ${esc(unit.level.name)}を変換しました（大問${parts.length}・${questions.length}問、解答欄 ${questions.reduce((s, q) => s + (q.sheet ? q.sheet.cells.length : 0), 0)}か所）。
+    ${notes.length ? `<ul style="margin:4px 0;padding-left:1.4em">${notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "下の入力欄に入っている文字が正解になります。位置と正解を確認してから保存してください。"}</div>`;
+  const row = (q, i, r) => `<tr>${["debit", "credit"].map(s => `<td><input class="ans acc" data-c="${i}-${s}-${r}-a" list="cAcctList" value="${esc((q[s][r] || {}).a || "")}"></td><td><input class="ans amt" data-c="${i}-${s}-${r}-n" inputmode="numeric" value="${fmtAmount((q[s][r] || {}).n)}"></td>`).join("")}</tr>`;
+  document.getElementById("cPreview").innerHTML = `
+    <div class="form" style="margin-top:12px">
+      <label>保存先<input value="${esc(unit.name)}" disabled></label>
+      <label>問題の名前<input id="cName" value="第${round}回 CBT形式"></label>
+      <label>制限時間（分）<input id="cTime" type="number" min="1" value="${unit.time || 60}"></label>
+      <label>合格点<input id="cPass" type="number" min="0" max="100" value="70"></label>
+    </div>
+    <p class="muted">正解を直すときは、入力欄の文字を書きかえてください。いらない入力欄は、文字を消すと保存されません。配点はPDFに書かれていないため、合計100点の目安を入れてあります（いまの合計：<b id="cTotal"></b>点）。</p>
+    ${parts.map(p => `<div class="bitem cbt"><b>第${p}問</b>
+      ${questions.some(q => q.part === p && q.type === "sheet") ? `<details><summary class="muted" style="cursor:pointer">問題のページを見る</summary><div class="figs">${questions.find(q => q.part === p && q.figs).figs.map(f => `<img src="${f}" alt="第${p}問">`).join("")}</div></details>` : ""}
+      ${questions.map((q, i) => q.part !== p ? "" : `<div style="margin-top:12px"><label class="bcheck"><input type="checkbox" class="cUse" data-i="${i}" checked> ${esc(q.label || "")} ${TYPE_LABEL[q.type]}を読み込む　配点 <input type="number" class="ans cPt" data-i="${i}" min="1" max="100" value="${q.points}" style="width:70px"> 点</label>
+        ${q.type === "sheet" ? sheetHtml(q, (c, k, at) => `<input class="ans ${"n" in c ? "amt" : ""}" data-c="${i}-${k}" ${at} title="${c.opts ? "選択肢：" + esc(c.opts.join("・")) : ""}" value="${esc("n" in c ? fmtAmount(c.n) : c.t)}">`)
+        : `<textarea class="ptext" data-c="${i}-q" style="min-height:90px">${esc(q.q.split("\n").slice(1).join("\n"))}</textarea>
+          <label class="muted" style="display:block;font-size:13px;margin:6px 0 2px">選択肢になる勘定科目（「・」で区切ってください）</label><input class="ans" data-c="${i}-accounts" value="${esc(q.accounts.join("・"))}">
+          <table class="jtable" style="margin-top:8px"><tr><th colspan="2">借　方（正解）</th><th colspan="2">貸　方（正解）</th></tr>${[0, 1, 2, 3].map(r => row(q, i, r)).join("")}</table>`}
+        <input class="ans" data-c="${i}-exp" placeholder="解説（任意）" style="margin-top:6px"></div>`).join("")}</div>`).join("")}
+    <datalist id="cAcctList">${accountsFor(unit).map(a => `<option value="${esc(a)}">`).join("")}</datalist>
+    <div style="margin-top:12px"><button class="btn primary" id="cSave">この内容で保存する</button></div>`;
+  const total = () => document.getElementById("cTotal").textContent = [...document.querySelectorAll(".cPt")].reduce((s, el) => s + (document.querySelector(`.cUse[data-i="${el.dataset.i}"]`).checked ? Number(el.value) || 0 : 0), 0);
+  document.querySelectorAll(".cPt, .cUse").forEach(el => el.addEventListener("input", total));
+  total();
+  document.getElementById("cSave").onclick = saveCbt;
+}
+// 確認画面の内容から、保存する問題を作る
+function collectCbt() {
+  const out = [], errors = [], val = k => document.querySelector(`[data-c="${k}"]`).value.trim();
+  cbtImport.questions.forEach((q, i) => {
+    if (!document.querySelector(`.cUse[data-i="${i}"]`).checked) return;
+    const n = Object.assign({}, q, { points: Number(document.querySelector(`.cPt[data-i="${i}"]`).value), exp: val(i + "-exp") });
+    delete n.figs;
+    if (q.type === "sheet") {
+      const cells = [];
+      q.sheet.cells.forEach((c, k) => {
+        const v = val(i + "-" + k); if (!v) return;
+        const same = v === ("n" in c ? fmtAmount(c.n) : c.t);
+        const { n: _n, t: _t, opts, alts, ...pos } = c;
+        if (same) cells.push(c);
+        else if (/^[\d,，０-９]+$/.test(v)) cells.push({ ...pos, n: parseAmount(v) });
+        else cells.push({ ...pos, t: v, ...(opts ? { opts: [...new Set([...opts.filter(o => o !== c.t), v])] } : {}) });
+      });
+      n.sheet = Object.assign({}, q.sheet, { cells });
+    } else {
+      const side = s => [0, 1, 2, 3].map(r => ({ a: normAccount(val(`${i}-${s}-${r}-a`)), n: parseAmount(val(`${i}-${s}-${r}-n`)) })).filter(x => x.a || x.n);
+      n.debit = side("debit"); n.credit = side("credit");
+      n.q = q.q.split("\n")[0] + "\n" + val(i + "-q");
+      n.accounts = [...new Set([...val(i + "-accounts").split(/[・,，、\s]+/).filter(Boolean), ...[...n.debit, ...n.credit].map(x => x.a).filter(Boolean)])];   // 正解の科目は必ず選べるようにする
+    }
+    const msg = !(n.points >= 1) ? "配点を入力してください。" : checkQuestion(n);
+    if (msg) errors.push(`第${q.part}問${q.label || ""}：${msg}`); else out.push(n);
+  });
+  // 問題のページの画像は、大問ごとに最初の問題へつける
+  [...new Set(out.map(q => q.part))].forEach(p => { out.find(q => q.part === p).figs = cbtImport.questions.find(q => q.part === p && q.figs).figs; });
+  return { questions: out, errors };
+}
+async function saveCbt() {
+  const { unitId } = cbtImport, levelName = document.getElementById("cName").value.trim();
+  const time = parseInt(document.getElementById("cTime").value, 10), pass = parseInt(document.getElementById("cPass").value, 10);
+  if (!levelName || !(time > 0) || !(pass >= 0 && pass <= 100)) { alert("問題の名前・制限時間・合格点を正しく入力してください。"); return; }
+  const { questions, errors } = collectCbt();
+  if (errors.length) { alert("次のところを確認してください。\n\n" + errors.join("\n")); return; }
+  if (!questions.length) { alert("読み込む問題がありません。"); return; }
+  const same = qsets.find(s => s.exam_id === unitId && s.level_name === levelName);
+  if (!confirm((same ? `「${unitName(unitId)}　${levelName}」はすでにあります。新しい内容に置き換えますか？\n\n` : "") +
+    `検定・級（部門）：${unitName(unitId)}\n問題の名前：${levelName}\n大問：${new Set(questions.map(q => q.part)).size}（${questions.length}問）\n制限時間：${time}分　合格点：${pass}点\n\nこの内容で保存しますか？`)) return;
+  const btn = document.getElementById("cSave");
+  btn.disabled = true; btn.textContent = "保存しています…";
+  try {
+    const id = await rpc("zensho_admin_save_set", {
+      p_id: user.id, p_pw: user.pw, p_exam_id: unitId, p_level_name: levelName,
+      p_question_count: questions.length, p_time_limit: time, p_pass_score: pass, p_questions: questions
+    });
+    delete setCache[id];
+    alert("保存しました。学習者がログインすると、この問題を選べるようになります。");
     showImport(true);
   } catch (ex) {
     alert("保存できませんでした。（" + (ex.message || ex) + "）");
